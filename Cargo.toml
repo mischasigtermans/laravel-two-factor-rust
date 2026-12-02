@@ -1,0 +1,40 @@
+[package]
+name = "laravel-two-factor-rust"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Two-factor authentication with one-time codes from an authenticator app, for Laravel for Rust"
+authors = ["Mischa Sigtermans"]
+license = "MIT"
+repository = "https://github.com/mischasigtermans/laravel-two-factor-rust"
+documentation = "https://docs.rs/laravel-two-factor-rust"
+readme = "README.md"
+keywords = ["2fa", "totp", "laravel", "authentication", "otp"]
+categories = ["authentication", "web-programming"]
+include = ["/src/", "/tests/", "/clippy.toml", "/README.md", "/LICENSE", "/CHANGELOG.md"]
+
+[lib]
+name = "laravel_two_factor"
+
+[dependencies]
+getrandom = "0.4"
+hmac = "0.13"
+laravel = { package = "laravel-rust", version = "0.1.2", default-features = false }
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
+sha1 = "0.11"
+sha2 = "0.11"
+thiserror = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros"] }
+laravel = { package = "laravel-rust", version = "0.1.2", default-features = false, features = ["database-sqlite"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Keep the extractor in the framework's async trait syntax.
+unused_async_trait_impl = "allow"
