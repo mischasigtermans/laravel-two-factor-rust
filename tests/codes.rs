@@ -1,6 +1,6 @@
 //! Codes, secrets and URLs, checked against the RFCs' own test vectors.
 
-use laravel_two_factor::{Algorithm, Error, RecoveryCodes, Secret, TwoFactor, TwoFactorConfig};
+use laravel_two_factor::{Algorithm, Error, MAX_PERIOD, RecoveryCodes, Secret, TwoFactor, TwoFactorConfig};
 
 fn two_factor(algorithm: Algorithm, digits: u32) -> TwoFactor {
     TwoFactor::new(TwoFactorConfig {
@@ -159,7 +159,7 @@ fn secrets_read_and_write_base32() {
     assert_eq!(short.as_bytes().len(), 10);
     assert_eq!(short.to_base32(), "ADUMJO5634NPDEKW");
     assert_eq!(Secret::from_bytes([0; 9]), Err(Error::SecretTooShort));
-    assert_eq!("ADUMJO5634NPDEK".parse::<Secret>(), Err(Error::SecretTooShort));
+    assert_eq!("ADUMJO5634NPDEQ".parse::<Secret>(), Err(Error::SecretTooShort));
     assert_eq!(
         "GEZDGNBVGY3TQOJQGEZDGNBVGY1".parse::<Secret>(),
         Err(Error::InvalidSecret)
@@ -291,4 +291,73 @@ fn urls_carry_the_configured_digits_and_period() {
     assert_eq!(two_factor.code_at(&secret, 0), two_factor.code_at(&secret, 59));
     assert_ne!(two_factor.code_at(&secret, 59), two_factor.code_at(&secret, 60));
     assert_eq!(two_factor.code_at(&secret, 0).len(), 8);
+}
+
+#[test]
+fn base32_refuses_lengths_and_last_characters_no_bytes_encode_to() {
+    let short: Secret = "ADUMJO5634NPDEKW".parse().unwrap();
+
+    // Case, spaces, hyphens and padding still read.
+    assert_eq!("adumjo56-34np dekw======".parse::<Secret>(), Ok(short));
+
+    // 17 characters: 16 hold 10 bytes, and one more holds 5 bits, not a byte.
+    assert_eq!("ADUMJO5634NPDEKWA".parse::<Secret>(), Err(Error::InvalidSecret));
+    assert_eq!("ADUMJO5634NPDEKWAAA".parse::<Secret>(), Err(Error::InvalidSecret));
+    assert_eq!("ADUMJO5634NPDEKWAAAAAA".parse::<Secret>(), Err(Error::InvalidSecret));
+
+    // 18 characters hold 11 bytes and 2 bits over, which must be zero: `Q` is 10000, `R` 10001.
+    assert_eq!("ADUMJO5634NPDEKWAQ".parse::<Secret>().unwrap().as_bytes().len(), 11);
+    assert_eq!("ADUMJO5634NPDEKWAR".parse::<Secret>(), Err(Error::InvalidSecret));
+}
+
+#[test]
+fn periods_past_a_day_are_refused() {
+    let with_period = |period| {
+        TwoFactor::new(TwoFactorConfig {
+            period,
+            window: 10,
+            ..TwoFactorConfig::default()
+        })
+        .map(|_| ())
+    };
+
+    assert!(with_period(MAX_PERIOD).is_ok());
+    assert!(matches!(with_period(MAX_PERIOD + 1), Err(Error::InvalidConfig(_))));
+    assert!(matches!(with_period(u64::MAX), Err(Error::InvalidConfig(_))));
+}
+
+#[test]
+fn colons_stay_out_of_the_label() {
+    let secret = ascii_secret("12345678901234567890");
+    let with_issuer = |issuer: &str| {
+        TwoFactor::new(TwoFactorConfig {
+            issuer: Some(issuer.into()),
+            ..TwoFactorConfig::default()
+        })
+    };
+
+    assert!(matches!(with_issuer("Acme: Billing"), Err(Error::InvalidConfig(_))));
+
+    // An account with a colon, which it must not have, stays encoded.
+    assert!(
+        with_issuer("Acme")
+            .unwrap()
+            .url(&secret, "taylor:otwell")
+            .starts_with("otpauth://totp/Acme:taylor%3Aotwell?")
+    );
+}
+
+#[test]
+fn a_url_too_long_for_a_qr_code_is_an_error() {
+    let secret = ascii_secret("12345678901234567890");
+    let two_factor = TwoFactor::default();
+
+    assert_eq!(
+        two_factor.try_qr_code_svg(&secret, "taylor"),
+        Ok(two_factor.qr_code_svg(&secret, "taylor"))
+    );
+    assert_eq!(
+        two_factor.try_qr_code_svg(&secret, &"a".repeat(3_000)),
+        Err(Error::QrCode)
+    );
 }

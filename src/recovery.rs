@@ -1,4 +1,4 @@
-use crate::constant_time_eq;
+use subtle::ConstantTimeEq;
 
 /// One-time codes a user keeps for when their phone is gone. Each code logs in once.
 ///
@@ -40,7 +40,7 @@ impl RecoveryCodes {
         let code = code.trim();
         // Compare with every code, so the time taken doesn't tell which one matched.
         let found = codes.iter().enumerate().fold(None, |found, (index, candidate)| {
-            found.or(constant_time_eq(candidate.as_bytes(), code.as_bytes()).then_some(index))
+            found.or(bool::from(candidate.as_bytes().ct_eq(code.as_bytes())).then_some(index))
         });
 
         match found {

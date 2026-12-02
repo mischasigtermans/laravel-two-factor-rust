@@ -177,3 +177,65 @@ async fn one_code_sent_twice_at_once_passes_once() {
 
     assert_eq!(results, ["in", "out"]);
 }
+
+#[laravel::test]
+async fn the_discard_cache_store_stops_the_boot() {
+    let error = Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_KEY", "01234567890123456789012345678901"),
+            ("APP_ENV", "testing"),
+            ("CACHE_STORE", "discard"),
+        ]))
+        .with_providers(|providers| {
+            providers.add(TwoFactorServiceProvider);
+        })
+        .create()
+        .boot()
+        .await
+        .expect_err("booting should fail")
+        .to_string();
+
+    assert!(error.contains("`discard`"), "{error}");
+}
+
+#[laravel::test]
+async fn an_app_name_with_a_colon_stops_the_boot() {
+    let error = Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_KEY", "01234567890123456789012345678901"),
+            ("APP_ENV", "testing"),
+            ("APP_NAME", "Acme: Billing"),
+        ]))
+        .with_providers(|providers| {
+            providers.add(TwoFactorServiceProvider);
+        })
+        .create()
+        .boot()
+        .await
+        .expect_err("booting should fail")
+        .to_string();
+
+    assert!(error.contains("colon"), "{error}");
+}
+
+/// A request that outlives its lock can write an older period over a newer one. A code that
+/// passed must still fail after that.
+#[laravel::test]
+async fn a_stale_write_does_not_let_a_code_pass_again() {
+    let app = app(None);
+    app.travel_to(laravel::time::Timestamp::from_second(1_111_111_111).unwrap());
+    let code = TwoFactor::default().code_at(&secret(), 1_111_111_111);
+    let step = 1_111_111_111 / 30;
+
+    assert_eq!(app.post("/api/login").body(code.clone()).await.text(), "in");
+
+    app.scope(async || {
+        laravel::cache::put("two-factor:user-1:last", step - 1, 5.minutes()).await?;
+        laravel::cache::forget("two-factor:user-1:lock").await?;
+        Ok::<(), laravel::Error>(())
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(app.post("/api/login").body(code).await.text(), "out");
+}
