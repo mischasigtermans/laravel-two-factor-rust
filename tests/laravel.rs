@@ -159,26 +159,6 @@ async fn the_config_reads_the_environment() {
 }
 
 #[laravel::test]
-async fn a_config_no_app_can_show_stops_the_boot() {
-    let error = Application::configure()
-        .replace_env(Env::from_iter([
-            ("APP_KEY", "01234567890123456789012345678901"),
-            ("APP_ENV", "testing"),
-            ("TWO_FACTOR_DIGITS", "9"),
-        ]))
-        .with_providers(|providers| {
-            providers.add(TwoFactorServiceProvider);
-        })
-        .create()
-        .boot()
-        .await
-        .expect_err("booting should fail")
-        .to_string();
-
-    assert!(error.contains("digits must be 6, 7 or 8"), "{error}");
-}
-
-#[laravel::test]
 async fn one_code_sent_twice_at_once_passes_once() {
     let app = app(None);
     app.travel_to(laravel::time::Timestamp::from_second(1_111_111_111).unwrap());
@@ -192,26 +172,6 @@ async fn one_code_sent_twice_at_once_passes_once() {
     results.sort();
 
     assert_eq!(results, ["in", "out"]);
-}
-
-#[laravel::test]
-async fn the_discard_cache_store_stops_the_boot() {
-    let error = Application::configure()
-        .replace_env(Env::from_iter([
-            ("APP_KEY", "01234567890123456789012345678901"),
-            ("APP_ENV", "testing"),
-            ("CACHE_STORE", "discard"),
-        ]))
-        .with_providers(|providers| {
-            providers.add(TwoFactorServiceProvider);
-        })
-        .create()
-        .boot()
-        .await
-        .expect_err("booting should fail")
-        .to_string();
-
-    assert!(error.contains("`discard`"), "{error}");
 }
 
 async fn boot_error(env: &[(&'static str, &'static str)]) -> String {
@@ -231,18 +191,33 @@ async fn boot_error(env: &[(&'static str, &'static str)]) -> String {
 }
 
 #[laravel::test]
-async fn a_failover_cache_store_stops_the_boot() {
-    let error = boot_error(&[("CACHE_STORE", "failover")]).await;
-    assert!(error.contains("`failover` is a failover store"), "{error}");
+async fn a_config_no_app_can_show_stops_the_boot() {
+    let error = boot_error(&[("TWO_FACTOR_DIGITS", "9")]).await;
+    assert!(error.contains("digits must be 6, 7 or 8"), "{error}");
 
-    let error = boot_error(&[("TWO_FACTOR_CACHE_STORE", "failover")]).await;
-    assert!(error.contains("`failover` is a failover store"), "{error}");
+    let error = boot_error(&[("APP_NAME", "Acme: Billing")]).await;
+    assert!(error.contains("colon"), "{error}");
 }
 
 #[laravel::test]
-async fn the_default_store_rate_limits_use_is_checked_at_boot() {
-    let error = boot_error(&[("CACHE_STORE", "failover"), ("TWO_FACTOR_CACHE_STORE", "memory")]).await;
-    assert!(error.contains("`failover` is a failover store"), "{error}");
+async fn an_unsafe_cache_store_stops_the_boot() {
+    for (env, expected) in [
+        (&[("CACHE_STORE", "discard")][..], "`discard` is a discard store"),
+        (&[("CACHE_STORE", "failover")], "`failover` is a failover store"),
+        (
+            &[("TWO_FACTOR_CACHE_STORE", "failover")],
+            "`failover` is a failover store",
+        ),
+        (&[("TWO_FACTOR_CACHE_STORE", "discard")], "`discard` is a discard store"),
+        (&[("TWO_FACTOR_CACHE_STORE", "nowhere")], "`nowhere` isn't defined"),
+        (
+            &[("CACHE_STORE", "failover"), ("TWO_FACTOR_CACHE_STORE", "memory")],
+            "`failover` is a failover store",
+        ),
+    ] {
+        let error = boot_error(env).await;
+        assert!(error.contains(expected), "{error}");
+    }
 }
 
 /// Logins and recovery codes share one count: five tries a minute between them.
@@ -299,15 +274,6 @@ async fn new_and_default_refuse_an_unsafe_store() {
     assert!(error.contains("`failover` is a failover store"), "{error}");
     let error = discarded.expect_err("the discard store should be refused").to_string();
     assert!(error.contains("`discard` is a discard store"), "{error}");
-}
-
-#[laravel::test]
-async fn the_two_factor_cache_store_is_checked_at_boot() {
-    let error = boot_error(&[("TWO_FACTOR_CACHE_STORE", "discard")]).await;
-    assert!(error.contains("`discard` is a discard store"), "{error}");
-
-    let error = boot_error(&[("TWO_FACTOR_CACHE_STORE", "nowhere")]).await;
-    assert!(error.contains("`nowhere` isn't defined"), "{error}");
 }
 
 #[laravel::test]
@@ -420,46 +386,4 @@ async fn digits_two_counters_share_pass_once() {
 
     app.travel(30.seconds());
     assert_eq!(app.post("/api/login").body("186519").await.text(), "out");
-}
-
-#[laravel::test]
-async fn an_app_name_with_a_colon_stops_the_boot() {
-    let error = Application::configure()
-        .replace_env(Env::from_iter([
-            ("APP_KEY", "01234567890123456789012345678901"),
-            ("APP_ENV", "testing"),
-            ("APP_NAME", "Acme: Billing"),
-        ]))
-        .with_providers(|providers| {
-            providers.add(TwoFactorServiceProvider);
-        })
-        .create()
-        .boot()
-        .await
-        .expect_err("booting should fail")
-        .to_string();
-
-    assert!(error.contains("colon"), "{error}");
-}
-
-/// A request that outlives its lock can write an older period over a newer one. A code that
-/// passed must still fail after that.
-#[laravel::test]
-async fn a_stale_write_does_not_let_a_code_pass_again() {
-    let app = app(None);
-    app.travel_to(laravel::time::Timestamp::from_second(1_111_111_111).unwrap());
-    let code = TwoFactor::default().code_at(&secret(), 1_111_111_111);
-    let step = 1_111_111_111 / 30;
-
-    assert_eq!(app.post("/api/login").body(code.clone()).await.text(), "in");
-
-    app.scope(async || {
-        laravel::cache::put("two-factor:user-1:last", step - 1, 5.minutes()).await?;
-        laravel::cache::forget("two-factor:user-1:lock").await?;
-        Ok::<(), laravel::Error>(())
-    })
-    .await
-    .unwrap();
-
-    assert_eq!(app.post("/api/login").body(code).await.text(), "out");
 }

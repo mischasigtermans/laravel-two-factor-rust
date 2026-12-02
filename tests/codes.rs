@@ -266,7 +266,22 @@ fn configs_no_app_can_show_are_refused() {
     assert!(matches!(with(|c| c.period = 0), Err(Error::InvalidConfig(_))));
     assert!(with(|c| c.window = 10).is_ok());
     assert!(matches!(with(|c| c.window = 11), Err(Error::InvalidConfig(_))));
+    assert!(matches!(
+        with(|c| c.period = MAX_PERIOD + 1),
+        Err(Error::InvalidConfig(_))
+    ));
+    assert!(matches!(
+        with(|c| c.issuer = Some("Acme: Billing".into())),
+        Err(Error::InvalidConfig(_))
+    ));
     assert_eq!(with(|c| c.secret_bytes = 15), Err(Error::SecretTooShort));
+    assert!(
+        with(|c| {
+            c.period = MAX_PERIOD;
+            c.window = 10;
+        })
+        .is_ok()
+    );
 
     assert_eq!("sha256".parse(), Ok(Algorithm::Sha256));
     assert!(matches!("md5".parse::<Algorithm>(), Err(Error::InvalidConfig(_))));
@@ -312,43 +327,6 @@ fn base32_refuses_lengths_and_last_characters_no_bytes_encode_to() {
 }
 
 #[test]
-fn periods_past_a_day_are_refused() {
-    let with_period = |period| {
-        TwoFactor::new(TwoFactorConfig {
-            period,
-            window: 10,
-            ..TwoFactorConfig::default()
-        })
-        .map(|_| ())
-    };
-
-    assert!(with_period(MAX_PERIOD).is_ok());
-    assert!(matches!(with_period(MAX_PERIOD + 1), Err(Error::InvalidConfig(_))));
-    assert!(matches!(with_period(u64::MAX), Err(Error::InvalidConfig(_))));
-}
-
-#[test]
-fn colons_stay_out_of_the_label() {
-    let secret = ascii_secret("12345678901234567890");
-    let with_issuer = |issuer: &str| {
-        TwoFactor::new(TwoFactorConfig {
-            issuer: Some(issuer.into()),
-            ..TwoFactorConfig::default()
-        })
-    };
-
-    assert!(matches!(with_issuer("Acme: Billing"), Err(Error::InvalidConfig(_))));
-
-    // An account with a colon, which it must not have, stays encoded.
-    assert!(
-        with_issuer("Acme")
-            .unwrap()
-            .url(&secret, "taylor:otwell")
-            .starts_with("otpauth://totp/Acme:taylor%3Aotwell?")
-    );
-}
-
-#[test]
 fn a_url_too_long_for_a_qr_code_is_an_error() {
     let secret = ascii_secret("12345678901234567890");
     let two_factor = TwoFactor::default();
@@ -373,6 +351,11 @@ fn try_url_refuses_a_colon_in_the_account() {
         Ok(two_factor.url(&secret, "taylor"))
     );
     assert_eq!(two_factor.try_url(&secret, "taylor:otwell"), Err(Error::InvalidAccount));
+    assert!(
+        two_factor
+            .url(&secret, "taylor:otwell")
+            .starts_with("otpauth://totp/taylor%3Aotwell?")
+    );
     assert_eq!(
         two_factor.try_qr_code_svg(&secret, "taylor:otwell"),
         Err(Error::InvalidAccount)

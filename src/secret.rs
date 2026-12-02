@@ -15,8 +15,7 @@ pub const MIN_STORED_SECRET_BYTES: usize = 10;
 
 /// The key an authenticator app and the server share, from which both derive the codes.
 ///
-/// It reads and writes as base32, the text apps accept and the column stores. Its `Debug` output
-/// hides the key, so it doesn't end up in logs.
+/// It reads and writes as base32. `Debug` hides the key.
 ///
 /// ```
 /// use laravel_two_factor::Secret;
@@ -98,11 +97,8 @@ impl Secret {
 impl FromStr for Secret {
     type Err = Error;
 
-    /// Reads base32 in either case, skipping spaces, hyphens and trailing `=` padding, so a secret
-    /// typed over from a screen or a password manager reads too.
-    ///
-    /// Refuses a count of characters no bytes encode to, such as 17, and a last character with
-    /// bits left over that aren't zero, so each secret has one spelling.
+    /// Reads base32 in either case, skipping spaces, hyphens and `=` padding. Refuses a length or
+    /// last character no bytes encode to.
     fn from_str(base32: &str) -> Result<Self, Error> {
         let mut bytes = Vec::with_capacity(base32.len() * 5 / 8);
         let mut buffer: u16 = 0;
@@ -128,8 +124,7 @@ impl FromStr for Secret {
             }
         }
 
-        // Whole bytes leave 0, 2, 4, 1 or 3 bits over, from 0, 2, 4, 5 or 7 characters past a
-        // multiple of 8. Those bits are padding, and must be zero.
+        // Leftover bits are padding, fewer than 5 and all zero.
         if bits >= 5 || buffer & ((1 << bits) - 1) != 0 {
             return Err(Error::InvalidSecret);
         }

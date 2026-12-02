@@ -1,7 +1,7 @@
 //! Two-factor authentication with one-time codes from an authenticator app, for
 //! [Laravel for Rust](https://laravel.com/rust).
 //!
-//! Give a user a [`Secret`], show it as a QR code, and check the six-digit codes their app shows:
+//! Give a user a [`Secret`], show it as a QR code, and check the codes their app shows:
 //!
 //! ```
 //! use laravel_two_factor::{Secret, TwoFactor};
@@ -12,14 +12,10 @@
 //! // Shown once, for the user to scan with their app.
 //! let svg = two_factor.try_qr_code_svg(&secret, "taylor@example.com")?;
 //!
-//! // A self-test of the primitives: in an application, the code comes from the user's app.
 //! let code = two_factor.code(&secret);
 //! assert!(two_factor.verify(&secret, &code));
 //! # Ok::<(), laravel_two_factor::Error>(())
 //! ```
-//!
-//! Inside the application, take [`TwoFactor`] as a handler argument: it carries the
-//! application's [`TwoFactorConfig`], and its issuer defaults to `APP_NAME`.
 
 mod hotp;
 mod recovery;
@@ -62,7 +58,7 @@ pub enum Algorithm {
 impl std::str::FromStr for Algorithm {
     type Err = Error;
 
-    /// Reads `SHA1`, `SHA256` or `SHA512`, in either case, as `TWO_FACTOR_ALGORITHM` holds it.
+    /// Reads `SHA1`, `SHA256` or `SHA512`, in either case.
     fn from_str(name: &str) -> Result<Self, Error> {
         match name.to_ascii_uppercase().as_str() {
             "SHA1" => Ok(Self::Sha1),
@@ -87,10 +83,8 @@ impl Algorithm {
 
 /// How codes are made and checked.
 ///
-/// The defaults are what every authenticator app shows: six digits, a new code every 30 seconds,
-/// and HMAC-SHA1. The service provider reads each field from its `TWO_FACTOR_*` environment
-/// variable, and refuses to boot the application with values no app can show. Change them in
-/// `.env`, or in `with_config`:
+/// The defaults are what every authenticator app shows. Each field reads from its `TWO_FACTOR_*`
+/// variable:
 ///
 /// ```
 /// use laravel_two_factor::TwoFactorConfig;
@@ -103,29 +97,26 @@ impl Algorithm {
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Section)]
 pub struct TwoFactorConfig {
-    /// The name the app shows above the code. `None` uses the application's `APP_NAME`. It can't
-    /// hold a `:`, which `otpauth://` labels use to split the issuer from the account.
+    /// The name the app shows above the code, without a `:`. `None` uses `APP_NAME`.
     #[env("TWO_FACTOR_ISSUER")]
     pub issuer: Option<String>,
     /// Digits per code: 6 to 8.
     #[env("TWO_FACTOR_DIGITS", default = 6)]
     pub digits: u32,
-    /// Seconds each code lasts, from 1 to 86,400 (a day).
+    /// Seconds each code lasts, up to [`MAX_PERIOD`].
     #[env("TWO_FACTOR_PERIOD", default = 30)]
     pub period: u64,
-    /// Codes this many periods before and after the current one also pass, to allow for a phone
-    /// whose clock is a little off. `1` accepts a code for about 90 seconds.
+    /// Periods before and after the current one that also pass, for a phone whose clock is off.
     #[env("TWO_FACTOR_WINDOW", default = 1)]
     pub window: u64,
     /// The hash function codes are derived with.
     #[env("TWO_FACTOR_ALGORITHM", default = Algorithm::Sha1)]
     pub algorithm: Algorithm,
-    /// Bytes in a new secret, at least 16. 20 bytes (160 bits) is what RFC 4226 recommends.
+    /// Bytes in a new secret, at least [`MIN_SECRET_BYTES`].
     #[env("TWO_FACTOR_SECRET_BYTES", default = 20)]
     pub secret_bytes: usize,
     /// The cache store [`verify_once`](TwoFactor::verify_once) keeps its marks in. `None` uses
-    /// the default store. A `discard` or `failover` store is refused, here and as the default
-    /// store, which [`TwoFactor::attempt`] counts tries in.
+    /// the default store.
     #[env("TWO_FACTOR_CACHE_STORE")]
     pub cache_store: Option<String>,
 }
@@ -145,11 +136,8 @@ impl TwoFactorConfig {
         if !(6..=8).contains(&self.digits) {
             return Err(Error::InvalidConfig("digits must be 6, 7 or 8"));
         }
-        if self.period == 0 {
-            return Err(Error::InvalidConfig("the period must be at least 1 second"));
-        }
-        if self.period > MAX_PERIOD {
-            return Err(Error::InvalidConfig("the period must be a day (86400 seconds) or less"));
+        if !(1..=MAX_PERIOD).contains(&self.period) {
+            return Err(Error::InvalidConfig("the period must be 1 to 86400 seconds"));
         }
         if self.window > 10 {
             return Err(Error::InvalidConfig("the window must be 10 periods or fewer"));
@@ -162,12 +150,10 @@ impl TwoFactorConfig {
     }
 }
 
-/// The longest [`TwoFactorConfig::period`]: a day, in seconds. It keeps the time a code stays
-/// valid, `period * (2 * window + 1)`, far inside what a cache expiry can hold.
+/// The longest [`TwoFactorConfig::period`]: a day, in seconds.
 pub const MAX_PERIOD: u64 = 86_400;
 
-/// The tries at a code or a recovery code [`TwoFactor::attempt`] allows per key, together, each
-/// minute.
+/// The tries [`TwoFactor::attempt`] allows per key each minute.
 pub const ATTEMPTS_PER_MINUTE: u32 = 5;
 
 /// What can go wrong with a secret, a config or a QR code.
@@ -193,8 +179,7 @@ pub enum Error {
     /// The `otpauth://` URL is too long for a QR code, because the issuer and account are.
     #[error("the two-factor URL is too long for a QR code")]
     QrCode,
-    /// The account holds a `:`, which `otpauth://` labels use to split the issuer from the
-    /// account.
+    /// The account holds a `:`.
     #[error("the two-factor account name can't contain a colon")]
     InvalidAccount,
 }
@@ -202,10 +187,7 @@ pub enum Error {
 /// Makes secrets, QR codes and codes, and checks the codes users type.
 ///
 /// As a handler argument, or from [`from_app`](Self::from_app), it carries the application's
-/// [`TwoFactorConfig`]. Use one of those inside the application. [`TwoFactor::new`] and
-/// [`TwoFactor::default`] take the config you give them instead, which suits code outside it.
-/// Whichever way it's built, [`verify_once`](Self::verify_once) and [`attempt`](Self::attempt)
-/// refuse a cache store they can't trust.
+/// [`TwoFactorConfig`].
 #[derive(Clone, Debug, Default)]
 pub struct TwoFactor {
     config: TwoFactorConfig,
@@ -227,8 +209,7 @@ impl TwoFactor {
     ///
     /// # Errors
     ///
-    /// Fails when the application's config doesn't [validate](TwoFactorConfig::validate), which
-    /// the service provider already stops at boot.
+    /// Fails when the application's config doesn't [validate](TwoFactorConfig::validate).
     pub fn from_app() -> Result<Self, Error> {
         let Some(config) = Context::current().map(|_| laravel::config()) else {
             return Ok(Self::default());
@@ -247,18 +228,14 @@ impl TwoFactor {
     ///
     /// # Errors
     ///
-    /// Fails when the configured size is below [`MIN_SECRET_BYTES`], or when the operating system
-    /// can't provide random bytes.
+    /// Fails when the operating system can't provide random bytes.
     pub fn generate_secret(&self) -> Result<Secret, Error> {
         Secret::generate(self.config.secret_bytes)
     }
 
     /// The `otpauth://totp/` URL an authenticator app adds an account from. `account` is the
-    /// name the app shows under the issuer, usually the user's email address.
-    ///
-    /// The account must not contain a `:`, which the label uses to split the issuer from the
-    /// account. One that does is percent-encoded as `%3A`, which some apps still read as the split.
-    /// [`try_url`](Self::try_url) refuses it instead.
+    /// name the app shows under the issuer, usually the user's email address. Prefer
+    /// [`try_url`](Self::try_url), which refuses an account with a `:`.
     #[must_use]
     pub fn url(&self, secret: &Secret, account: &str) -> String {
         let label = match &self.config.issuer {
@@ -296,13 +273,11 @@ impl TwoFactor {
         Ok(self.url(secret, account))
     }
 
-    /// The [`try_url`](Self::try_url) as a QR code: an SVG image at least 192 pixels wide, black
-    /// on white.
+    /// Like [`try_qr_code_svg`](Self::try_qr_code_svg).
     ///
     /// # Panics
     ///
-    /// Panics when the account holds a `:`, or when the URL is too long for a QR code.
-    /// [`try_qr_code_svg`](Self::try_qr_code_svg) returns an error instead.
+    /// Panics where [`try_qr_code_svg`](Self::try_qr_code_svg) fails.
     #[must_use]
     pub fn qr_code_svg(&self, secret: &Secret, account: &str) -> String {
         self.try_qr_code_svg(secret, account)
@@ -340,24 +315,18 @@ impl TwoFactor {
     }
 
     /// Whether `code` is the app's code now, or within [`TwoFactorConfig::window`] periods of it.
-    /// Spaces and hyphens in the code are ignored.
-    ///
-    /// This doesn't stop a code from being used twice. Use [`verify_once`](Self::verify_once)
-    /// for logins.
+    /// Spaces and hyphens are ignored. Use [`verify_once`](Self::verify_once) for logins.
     #[must_use]
     pub fn verify(&self, secret: &Secret, code: &str) -> bool {
         self.verify_at(secret, code, now()).is_some()
     }
 
-    /// The counter (period) `code` belongs to, when it passes at `time`, in seconds since the Unix
-    /// epoch. When the same digits are the code for more than one counter in the window, it's the
-    /// latest of them, so [`verify_once`](Self::verify_once) uses up every one of them.
+    /// The counter (period) `code` belongs to when it passes at `time`, in seconds since the Unix
+    /// epoch. When two counters share the digits, it's the latest.
     #[must_use]
     pub fn verify_at(&self, secret: &Secret, code: &str, time: u64) -> Option<u64> {
         let code: String = code.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
-        let digits = usize::try_from(self.config.digits.clamp(6, 8)).unwrap_or(6);
-
-        if code.len() != digits || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+        if code.len() != self.config.digits as usize || !code.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
 
@@ -365,8 +334,7 @@ impl TwoFactor {
         let first = current.saturating_sub(self.config.window);
         let last = current.saturating_add(self.config.window);
 
-        // Compare every byte of every step's code, and pick the match without branching, so the
-        // time taken doesn't tell which step matched.
+        // Constant time, so the time taken doesn't tell which step matched.
         let mut found = Choice::from(0);
         let mut matched = 0;
 
@@ -379,12 +347,8 @@ impl TwoFactor {
         bool::from(found).then_some(matched)
     }
 
-    /// Counts a try at a code or a recovery code for `key`, such as the user's ID, and says
-    /// whether it's within [`ATTEMPTS_PER_MINUTE`]: five at once, then one more every 12 seconds.
-    /// Confirmation, logins and recovery codes share the bucket. In a handler, `??` turns a try over the limit into a `429`.
-    ///
-    /// The count lives in the default cache store, as every [rate limit](laravel::rate_limit)
-    /// does. With more than one process, it has to be a store they share.
+    /// Counts a try at a code or a recovery code for `key`, such as the user's ID: five at once,
+    /// then one more every 12 seconds. In a handler, `??` turns a try over the limit into a `429`.
     ///
     /// # Errors
     ///
@@ -405,22 +369,12 @@ impl TwoFactor {
         .await
     }
 
-    /// Like [`verify`](Self::verify), and each counter (period) passes once only. After a code
-    /// passes for `key`, such as the user's ID, its counter and every earlier one in the window
-    /// fail until they expire. RFC 6238 asks this of every server. It doesn't limit how many codes
-    /// someone may guess, which takes a [rate limit](laravel::rate_limit).
+    /// Like [`verify`](Self::verify), but each counter (period) passes once per `key`, such as the
+    /// user's ID. Once a code passes, it and every earlier code in the window fail.
     ///
-    /// The cache store [`TwoFactorConfig::cache_store`] names, or the default one, keeps a mark
-    /// per counter that passed, or that a later code made too old, for as long as a code from it
-    /// could still pass. With more than one process, it has to be a store they share, such as
-    /// `database` or `redis`, and their clocks have to agree: the `memory` store only works for a
-    /// single process. A mark the store loses early, to a restart, an eviction or a flush, lets
-    /// its code pass once more. With the `database` store, a call inside a transaction on the
-    /// same connection writes its mark in that transaction, so the result is only final once the
-    /// transaction commits.
-    ///
-    /// A call dropped partway, such as by a timeout, can still use up counters: the earlier ones
-    /// it marked, and its own when it marked that before it was dropped.
+    /// The marks live in [`TwoFactorConfig::cache_store`]. A mark the store loses early lets its
+    /// code pass once more. With the `database` store, a call inside a transaction on the cache's
+    /// connection is final only once that transaction commits.
     ///
     /// # Errors
     ///
@@ -444,12 +398,8 @@ impl TwoFactor {
         let seconds = self.config.period * (2 * self.config.window + 1);
         let ttl = laravel::time::ToSpan::seconds(i64::try_from(seconds).unwrap_or(i64::MAX));
 
-        // Each counter gets a mark, set with `add`, which the store does atomically: of everyone
-        // adding the same key, one succeeds. A code passes when this request is the one that marks
-        // its counter. Before that, mark every earlier counter in the window, so they fail from the
-        // moment this one passes. A lock with a lease, or a "last counter" value that requests read
-        // and then overwrite, goes wrong when a slow request outlives the lease or writes an older
-        // counter after a newer one. Marks only ever get added, so there's nothing to go stale.
+        // `add` is atomic, so one request marks each counter. Mark the earlier ones first, so they
+        // fail from the moment this one passes.
         for earlier in first..step {
             cache
                 .add(&format!("two-factor:{key}:step:{earlier}"), true, ttl)
@@ -460,8 +410,7 @@ impl TwoFactor {
             return Ok(false);
         }
 
-        // The cache can take long enough for the code to expire meanwhile. Its mark stays, and it
-        // passes only when it's still in the window now.
+        // The code may have expired while the cache was slow.
         let current = self.step(now());
 
         Ok(current.saturating_sub(self.config.window) <= step && step <= current.saturating_add(self.config.window))
@@ -503,9 +452,7 @@ impl ServiceProvider for TwoFactorServiceProvider {
         config.discover(env!("CARGO_CRATE_NAME"), env);
     }
 
-    /// Stops the application from starting with a config no authenticator app can show, or with
-    /// a cache store [`verify_once`](TwoFactor::verify_once) or [`attempt`](TwoFactor::attempt)
-    /// can't trust: the default store, which rate limits use, and `TWO_FACTOR_CACHE_STORE`.
+    /// Refuses a config no authenticator app can show, and a cache store two-factor can't trust.
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
         let config = app.config();
         let two_factor = effective_config(config);
@@ -526,10 +473,8 @@ impl ServiceProvider for TwoFactorServiceProvider {
     }
 }
 
-/// Refuses a cache store whose answers two-factor can't trust. A `discard` store's `add` always
-/// returns `false`, so no code would pass, and its compare and swap always succeeds, so no rate
-/// limit would hold. A `failover` store moves to its next store when one fails, and a mark or a
-/// count missing from that one doesn't mean it was never set.
+/// Refuses a `discard` store, which keeps nothing, and a `failover` store, whose next store never
+/// saw the marks.
 fn check_store(config: &Config, name: &str) -> laravel::Result<()> {
     match config.cache.stores.get(name) {
         Some(StoreConfig::Discard) => Err(laravel::Error::msg(format!(
@@ -554,8 +499,7 @@ fn effective_config(config: &Config) -> TwoFactorConfig {
     two_factor
 }
 
-/// The time in seconds since the Unix epoch: the application's clock, which tests can move, or
-/// the system's outside the application.
+/// Seconds since the Unix epoch, on the application's clock when there is one.
 fn now() -> u64 {
     match Context::current() {
         Some(_) => u64::try_from(laravel::now().timestamp().as_second()).unwrap_or(0),
@@ -565,8 +509,7 @@ fn now() -> u64 {
     }
 }
 
-/// Percent-encodes everything but unreserved characters, as `otpauth://` labels and parameters
-/// need.
+/// Percent-encodes everything but unreserved characters.
 fn encode(text: &str) -> String {
     let mut encoded = String::with_capacity(text.len());
 

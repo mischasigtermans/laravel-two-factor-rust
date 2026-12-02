@@ -19,13 +19,9 @@ pub(crate) fn code(secret: &Secret, counter: u64, config: &TwoFactorConfig) -> S
     // Dynamic truncation: the low four bits of the last byte pick where four bytes are read.
     let offset = usize::from(hash[hash.len() - 1] & 0x0f);
     let binary = u32::from_be_bytes(hash[offset..offset + 4].try_into().expect("four bytes")) & 0x7fff_ffff;
-    let digits = config.digits;
-    let code = binary % 10u32.pow(digits);
+    let code = binary % 10u32.pow(config.digits);
 
-    format!(
-        "{code:0width$}",
-        width = usize::try_from(digits).expect("digits fit a usize")
-    )
+    format!("{code:0width$}", width = config.digits as usize)
 }
 
 fn sign<M: Mac + KeyInit>(secret: &Secret, message: &[u8]) -> Vec<u8> {

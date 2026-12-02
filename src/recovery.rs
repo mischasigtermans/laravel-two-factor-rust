@@ -29,8 +29,7 @@ impl RecoveryCodes {
         (0..count).map(|_| Self::code()).collect()
     }
 
-    /// Whether `code` is one of `codes`. A code that is replaces itself with a new one, so it
-    /// can't log in again and the user keeps the same number of codes. Surrounding spaces are
+    /// Whether `code` is one of `codes`, replacing it with a new one if so. Surrounding spaces are
     /// ignored.
     ///
     /// # Panics
@@ -38,8 +37,7 @@ impl RecoveryCodes {
     /// Panics when the operating system can't provide random bytes.
     pub fn redeem(codes: &mut [String], code: &str) -> bool {
         let code = code.trim();
-        // Compare every byte of every code, and pick the match without branching, so the time
-        // taken doesn't tell which one matched.
+        // Constant time, so the time taken doesn't tell which code matched.
         let mut found = Choice::from(0);
         let mut matched = 0;
 
