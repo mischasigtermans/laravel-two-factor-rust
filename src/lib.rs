@@ -380,8 +380,8 @@ impl TwoFactor {
     }
 
     /// Counts a try at a code or a recovery code for `key`, such as the user's ID, and says
-    /// whether it's within [`ATTEMPTS_PER_MINUTE`]. Logins and recovery codes share the count, so
-    /// it caps their tries together. In a handler, `??` turns a try over the limit into a `429`.
+    /// whether it's within [`ATTEMPTS_PER_MINUTE`]: five at once, then one more every 12 seconds.
+    /// Confirmation, logins and recovery codes share the bucket. In a handler, `??` turns a try over the limit into a `429`.
     ///
     /// The count lives in the default cache store, as every [rate limit](laravel::rate_limit)
     /// does. With more than one process, it has to be a store they share.

@@ -27,7 +27,7 @@ All notable changes to this project are documented in this file.
 **Added**
 - `try_qr_code_svg`, which returns `Error::QrCode` for a URL too long for a QR code, where `qr_code_svg` panics.
 - `MAX_PERIOD`, the longest period a config may have.
-- `TwoFactor::attempt` and `ATTEMPTS_PER_MINUTE`: one rate limit per user that logins and recovery codes share, five tries a minute together.
+- `TwoFactor::attempt` and `ATTEMPTS_PER_MINUTE`: one rate limit per user that confirmation, logins and recovery codes share: five tries at once, then one more every 12 seconds.
 - `try_url`, which refuses an account with a `:`, and `Error::InvalidAccount`.
 - `TwoFactorConfig::cache_store`, read from `TWO_FACTOR_CACHE_STORE`, to keep `verify_once`'s marks in a store of their own.
 
