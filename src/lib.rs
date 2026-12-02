@@ -10,7 +10,7 @@
 //! let secret = two_factor.generate_secret()?;
 //!
 //! // Shown once, for the user to scan with their app.
-//! let svg = two_factor.try_qr_code_svg(&secret, "taylor@example.com")?;
+//! let svg = two_factor.qr_code_svg(&secret, "taylor@example.com")?;
 //!
 //! let code = two_factor.code(&secret);
 //! assert!(two_factor.verify(&secret, &code));
@@ -234,10 +234,16 @@ impl TwoFactor {
     }
 
     /// The `otpauth://totp/` URL an authenticator app adds an account from. `account` is the
-    /// name the app shows under the issuer, usually the user's email address. Prefer
-    /// [`try_url`](Self::try_url), which refuses an account with a `:`.
-    #[must_use]
-    pub fn url(&self, secret: &Secret, account: &str) -> String {
+    /// name the app shows under the issuer, usually the user's email address.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::InvalidAccount`] when the account holds a `:`.
+    pub fn url(&self, secret: &Secret, account: &str) -> Result<String, Error> {
+        if account.contains(':') {
+            return Err(Error::InvalidAccount);
+        }
+
         let label = match &self.config.issuer {
             Some(issuer) => format!("{}:{}", encode(issuer), encode(account)),
             None => encode(account),
@@ -245,8 +251,7 @@ impl TwoFactor {
         let mut url = format!("otpauth://totp/{label}?secret={}", secret.to_base32());
 
         if let Some(issuer) = &self.config.issuer {
-            url.push_str("&issuer=");
-            url.push_str(&encode(issuer));
+            let _ = write!(url, "&issuer={}", encode(issuer));
         }
 
         let _ = write!(
@@ -257,42 +262,17 @@ impl TwoFactor {
             self.config.period
         );
 
-        url
+        Ok(url)
     }
 
-    /// The [`url`](Self::url), refusing an account that holds a `:`.
-    ///
-    /// # Errors
-    ///
-    /// Fails with [`Error::InvalidAccount`] when the account holds a `:`.
-    pub fn try_url(&self, secret: &Secret, account: &str) -> Result<String, Error> {
-        if account.contains(':') {
-            return Err(Error::InvalidAccount);
-        }
-
-        Ok(self.url(secret, account))
-    }
-
-    /// Like [`try_qr_code_svg`](Self::try_qr_code_svg).
-    ///
-    /// # Panics
-    ///
-    /// Panics where [`try_qr_code_svg`](Self::try_qr_code_svg) fails.
-    #[must_use]
-    pub fn qr_code_svg(&self, secret: &Secret, account: &str) -> String {
-        self.try_qr_code_svg(secret, account)
-            .expect("an otpauth URL with an account without a colon, short enough for a QR code")
-    }
-
-    /// The [`try_url`](Self::try_url) as a QR code: an SVG image at least 192 pixels wide, black
-    /// on white.
+    /// The [`url`](Self::url) as a QR code: an SVG image at least 192 pixels wide, black on white.
     ///
     /// # Errors
     ///
     /// Fails with [`Error::InvalidAccount`] when the account holds a `:`, and with
     /// [`Error::QrCode`] when the URL is too long for a QR code.
-    pub fn try_qr_code_svg(&self, secret: &Secret, account: &str) -> Result<String, Error> {
-        let code = QrCode::new(self.try_url(secret, account)?).map_err(|_| Error::QrCode)?;
+    pub fn qr_code_svg(&self, secret: &Secret, account: &str) -> Result<String, Error> {
+        let code = QrCode::new(self.url(secret, account)?).map_err(|_| Error::QrCode)?;
 
         Ok(code
             .render::<svg::Color<'_>>()

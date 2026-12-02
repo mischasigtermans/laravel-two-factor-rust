@@ -78,7 +78,7 @@ async fn enable(two_factor: TwoFactor, user_id: i64) -> laravel::Result<String> 
         laravel::abort_if(user.two_factor_confirmed_at.is_some(), 409)?;
 
         let secret = two_factor.generate_secret()?;
-        let svg = two_factor.try_qr_code_svg(&secret, &user.email)?;
+        let svg = two_factor.qr_code_svg(&secret, &user.email)?;
         update!(user { two_factor_secret: secret.to_base32(), two_factor_recovery_codes: None }).await?;
 
         Ok(svg)

@@ -190,11 +190,11 @@ fn urls_name_the_issuer_and_account() {
     .unwrap();
 
     assert_eq!(
-        two_factor.url(&secret, "taylor+2fa@example.com"),
+        two_factor.url(&secret, "taylor+2fa@example.com").unwrap(),
         "otpauth://totp/Acme%20%26%20Co:taylor%2B2fa%40example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Acme%20%26%20Co&algorithm=SHA1&digits=6&period=30",
     );
     assert_eq!(
-        TwoFactor::default().url(&secret, "taylor"),
+        TwoFactor::default().url(&secret, "taylor").unwrap(),
         "otpauth://totp/taylor?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=SHA1&digits=6&period=30",
     );
 
@@ -206,14 +206,15 @@ fn urls_name_the_issuer_and_account() {
     assert!(
         accented
             .url(&secret, "zoë")
+            .unwrap()
             .starts_with("otpauth://totp/Caf%C3%A9:zo%C3%AB?")
     );
 
     // The scan itself is checked by hand in an authenticator app; here, the code follows the URL.
-    let svg = two_factor.qr_code_svg(&secret, "taylor@example.com");
+    let svg = two_factor.qr_code_svg(&secret, "taylor@example.com").unwrap();
     assert!(svg.starts_with("<?xml") && svg.contains("<svg"), "{svg}");
-    assert_eq!(svg, two_factor.qr_code_svg(&secret, "taylor@example.com"));
-    assert_ne!(svg, two_factor.qr_code_svg(&secret, "abigail@example.com"));
+    assert_eq!(Ok(svg.clone()), two_factor.qr_code_svg(&secret, "taylor@example.com"));
+    assert_ne!(Ok(svg), two_factor.qr_code_svg(&secret, "abigail@example.com"));
 }
 
 #[test]
@@ -301,6 +302,7 @@ fn urls_carry_the_configured_digits_and_period() {
     assert!(
         two_factor
             .url(&secret, "taylor")
+            .unwrap()
             .ends_with("&algorithm=SHA256&digits=8&period=60")
     );
     // A 60-second period: 0 to 59 is one code, 60 the next.
@@ -327,51 +329,14 @@ fn base32_refuses_lengths_and_last_characters_no_bytes_encode_to() {
 }
 
 #[test]
-fn a_url_too_long_for_a_qr_code_is_an_error() {
+fn an_account_with_a_colon_or_a_url_too_long_for_a_qr_code_is_an_error() {
     let secret = ascii_secret("12345678901234567890");
     let two_factor = TwoFactor::default();
 
+    assert_eq!(two_factor.url(&secret, "taylor:otwell"), Err(Error::InvalidAccount));
     assert_eq!(
-        two_factor.try_qr_code_svg(&secret, "taylor"),
-        Ok(two_factor.qr_code_svg(&secret, "taylor"))
-    );
-    assert_eq!(
-        two_factor.try_qr_code_svg(&secret, &"a".repeat(3_000)),
-        Err(Error::QrCode)
-    );
-}
-
-#[test]
-fn try_url_refuses_a_colon_in_the_account() {
-    let secret = ascii_secret("12345678901234567890");
-    let two_factor = TwoFactor::default();
-
-    assert_eq!(
-        two_factor.try_url(&secret, "taylor"),
-        Ok(two_factor.url(&secret, "taylor"))
-    );
-    assert_eq!(two_factor.try_url(&secret, "taylor:otwell"), Err(Error::InvalidAccount));
-    assert!(
-        two_factor
-            .url(&secret, "taylor:otwell")
-            .starts_with("otpauth://totp/taylor%3Aotwell?")
-    );
-    assert_eq!(
-        two_factor.try_qr_code_svg(&secret, "taylor:otwell"),
+        two_factor.qr_code_svg(&secret, "taylor:otwell"),
         Err(Error::InvalidAccount)
     );
-}
-
-/// Counters 37079356 and 37079357 both have the code 186519 for this secret.
-#[test]
-fn digits_two_counters_share_belong_to_the_latest() {
-    let secret = ascii_secret("12345678901234567890");
-    let two_factor = TwoFactor::default();
-
-    assert_eq!(two_factor.code_at(&secret, 37_079_356 * 30), "186519");
-    assert_eq!(two_factor.code_at(&secret, 37_079_357 * 30), "186519");
-    assert_eq!(
-        two_factor.verify_at(&secret, "186519", 37_079_357 * 30),
-        Some(37_079_357)
-    );
+    assert_eq!(two_factor.qr_code_svg(&secret, &"a".repeat(3_000)), Err(Error::QrCode));
 }

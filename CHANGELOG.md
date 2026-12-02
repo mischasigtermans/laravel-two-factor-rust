@@ -5,9 +5,9 @@
 **Added**
 - `TwoFactor::attempt`: one rate limit per user for confirming, logging in and recovery codes. Five tries, then one more every 12 seconds.
 - `TWO_FACTOR_CACHE_STORE`, to keep `verify_once`'s marks in a store of their own.
-- `try_url` and `try_qr_code_svg`, which return an error for an account with a `:` or a URL too long for a QR code.
 
 **Changed**
+- `url` and `qr_code_svg` return a `Result`: an account with a `:`, or a URL too long for a QR code, is an error instead of a broken URL or a panic.
 - `verify_once` marks each period instead of taking a lock, so a code passes once even when the cache is slow.
 - Codes and recovery codes are compared in constant time.
 

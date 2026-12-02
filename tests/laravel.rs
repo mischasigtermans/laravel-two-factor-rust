@@ -19,7 +19,7 @@ fn secret() -> Secret {
 }
 
 async fn url(two_factor: TwoFactor) -> String {
-    two_factor.url(&secret(), "taylor")
+    two_factor.url(&secret(), "taylor").unwrap()
 }
 
 async fn login(two_factor: TwoFactor, body: String) -> laravel::Result<String> {
