@@ -28,6 +28,14 @@ async fn login(two_factor: TwoFactor, body: String) -> laravel::Result<String> {
     Ok(if passed { "in" } else { "out" }.to_string())
 }
 
+async fn try_code(two_factor: TwoFactor) -> laravel::Result<String> {
+    Ok(match two_factor.attempt("user-1").await? {
+        Ok(_) => "ok",
+        Err(_) => "limited",
+    }
+    .to_string())
+}
+
 async fn other_login(two_factor: TwoFactor, body: String) -> laravel::Result<String> {
     let passed = two_factor.verify_once(&secret(), &body, "user-2").await?;
 
@@ -55,6 +63,8 @@ fn app(window: Option<u64>) -> Application {
                 route.get("/url", url);
                 route.post("/login", login);
                 route.post("/other-login", other_login);
+                route.post("/challenge", try_code);
+                route.post("/recover", try_code);
             });
         })
         .create()
@@ -227,6 +237,68 @@ async fn a_failover_cache_store_stops_the_boot() {
 
     let error = boot_error(&[("TWO_FACTOR_CACHE_STORE", "failover")]).await;
     assert!(error.contains("`failover` is a failover store"), "{error}");
+}
+
+#[laravel::test]
+async fn the_default_store_rate_limits_use_is_checked_at_boot() {
+    let error = boot_error(&[("CACHE_STORE", "failover"), ("TWO_FACTOR_CACHE_STORE", "memory")]).await;
+    assert!(error.contains("`failover` is a failover store"), "{error}");
+}
+
+/// Logins and recovery codes share one count: five tries a minute between them.
+#[laravel::test]
+async fn logins_and_recovery_codes_share_the_limit() {
+    let app = app(None);
+
+    for path in [
+        "/api/challenge",
+        "/api/recover",
+        "/api/challenge",
+        "/api/recover",
+        "/api/challenge",
+    ] {
+        assert_eq!(app.post(path).await.text(), "ok", "{path}");
+    }
+
+    assert_eq!(app.post("/api/recover").await.text(), "limited");
+    assert_eq!(app.post("/api/challenge").await.text(), "limited");
+}
+
+/// `new` and `default` don't go through boot, so the store is checked where it's used.
+#[laravel::test]
+async fn new_and_default_refuse_an_unsafe_store() {
+    let app = Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_KEY", "01234567890123456789012345678901"),
+            ("APP_ENV", "testing"),
+            ("CACHE_STORE", "failover"),
+        ]))
+        .create();
+    app.travel_to(laravel::time::Timestamp::from_second(1_111_111_111).unwrap());
+    let code = TwoFactor::default().code_at(&secret(), 1_111_111_111);
+
+    let (verified, attempted, discarded) = app
+        .scope(async || {
+            let discard = TwoFactor::new(TwoFactorConfig {
+                cache_store: Some("discard".into()),
+                ..TwoFactorConfig::default()
+            })
+            .unwrap();
+
+            (
+                TwoFactor::default().verify_once(&secret(), &code, "user-1").await,
+                TwoFactor::default().attempt("user-1").await,
+                discard.verify_once(&secret(), &code, "user-1").await,
+            )
+        })
+        .await;
+
+    let error = verified.expect_err("the failover store should be refused").to_string();
+    assert!(error.contains("`failover` is a failover store"), "{error}");
+    let error = attempted.expect_err("the failover store should be refused").to_string();
+    assert!(error.contains("`failover` is a failover store"), "{error}");
+    let error = discarded.expect_err("the discard store should be refused").to_string();
+    assert!(error.contains("`discard` is a discard store"), "{error}");
 }
 
 #[laravel::test]

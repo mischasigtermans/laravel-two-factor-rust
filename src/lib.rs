@@ -39,6 +39,7 @@ use laravel::config::{Config, Env, Section};
 use laravel::container::Container;
 use laravel::context::Context;
 use laravel::foundation::ServiceProvider;
+use laravel::rate_limit::{self, Limit, Quota, TooManyAttempts};
 use qrcode::QrCode;
 use qrcode::render::svg;
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
@@ -123,7 +124,8 @@ pub struct TwoFactorConfig {
     #[env("TWO_FACTOR_SECRET_BYTES", default = 20)]
     pub secret_bytes: usize,
     /// The cache store [`verify_once`](TwoFactor::verify_once) keeps its marks in. `None` uses
-    /// the default store. The service provider refuses a `discard` or `failover` store.
+    /// the default store. A `discard` or `failover` store is refused, here and as the default
+    /// store, which [`TwoFactor::attempt`] counts tries in.
     #[env("TWO_FACTOR_CACHE_STORE")]
     pub cache_store: Option<String>,
 }
@@ -164,6 +166,10 @@ impl TwoFactorConfig {
 /// valid, `period * (2 * window + 1)`, far inside what a cache expiry can hold.
 pub const MAX_PERIOD: u64 = 86_400;
 
+/// The tries at a code or a recovery code [`TwoFactor::attempt`] allows per key, together, each
+/// minute.
+pub const ATTEMPTS_PER_MINUTE: u32 = 5;
+
 /// What can go wrong with a secret, a config or a QR code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -195,8 +201,11 @@ pub enum Error {
 
 /// Makes secrets, QR codes and codes, and checks the codes users type.
 ///
-/// As a handler argument, it carries the application's [`TwoFactorConfig`]. Built with
-/// [`TwoFactor::default`] outside the application, it uses the defaults.
+/// As a handler argument, or from [`from_app`](Self::from_app), it carries the application's
+/// [`TwoFactorConfig`]. Use one of those inside the application. [`TwoFactor::new`] and
+/// [`TwoFactor::default`] take the config you give them instead, which suits code outside it.
+/// Whichever way it's built, [`verify_once`](Self::verify_once) and [`attempt`](Self::attempt)
+/// refuse a cache store they can't trust.
 #[derive(Clone, Debug, Default)]
 pub struct TwoFactor {
     config: TwoFactorConfig,
@@ -370,6 +379,32 @@ impl TwoFactor {
         bool::from(found).then_some(matched)
     }
 
+    /// Counts a try at a code or a recovery code for `key`, such as the user's ID, and says
+    /// whether it's within [`ATTEMPTS_PER_MINUTE`]. Logins and recovery codes share the count, so
+    /// it caps their tries together. In a handler, `??` turns a try over the limit into a `429`.
+    ///
+    /// The count lives in the default cache store, as every [rate limit](laravel::rate_limit)
+    /// does. With more than one process, it has to be a store they share.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the default store is a `discard` or `failover` store, or when the cache is
+    /// unavailable.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside the application, which the cache belongs to.
+    pub async fn attempt(&self, key: &str) -> laravel::Result<Result<Quota, TooManyAttempts>> {
+        let config = laravel::config();
+        check_store(&config, &config.cache.default)?;
+
+        rate_limit::attempt(
+            &format!("two-factor:{key}:attempts"),
+            Limit::per_minute(ATTEMPTS_PER_MINUTE),
+        )
+        .await
+    }
+
     /// Like [`verify`](Self::verify), and each counter (period) passes once only. After a code
     /// passes for `key`, such as the user's ID, its counter and every earlier one in the window
     /// fail until they expire. RFC 6238 asks this of every server. It doesn't limit how many codes
@@ -384,23 +419,27 @@ impl TwoFactor {
     /// same connection writes its mark in that transaction, so the result is only final once the
     /// transaction commits.
     ///
+    /// A call dropped partway, such as by a timeout, can still use up counters: the earlier ones
+    /// it marked, and its own when it marked that before it was dropped.
+    ///
     /// # Errors
     ///
-    /// Fails when the cache is unavailable.
+    /// Fails when the store is a `discard` or `failover` store, or when the cache is unavailable.
     ///
     /// # Panics
     ///
     /// Panics outside the application, which the cache belongs to.
     pub async fn verify_once(&self, secret: &Secret, code: &str, key: &str) -> laravel::Result<bool> {
+        let config = laravel::config();
+        let name = self.config.cache_store.as_deref().unwrap_or(&config.cache.default);
+        check_store(&config, name)?;
+        let cache = laravel::cache::store(name)?;
+
         let time = now();
         let Some(step) = self.verify_at(secret, code, time) else {
             return Ok(false);
         };
         let first = self.step(time).saturating_sub(self.config.window);
-        let cache = match &self.config.cache_store {
-            Some(name) => laravel::cache::store(name)?,
-            None => laravel::cache::manager().default_store()?,
-        };
 
         let seconds = self.config.period * (2 * self.config.window + 1);
         let ttl = laravel::time::ToSpan::seconds(i64::try_from(seconds).unwrap_or(i64::MAX));
@@ -465,30 +504,42 @@ impl ServiceProvider for TwoFactorServiceProvider {
     }
 
     /// Stops the application from starting with a config no authenticator app can show, or with
-    /// a cache store [`verify_once`](TwoFactor::verify_once) can't trust. A `discard` store's
-    /// `add` always returns `false`, so no code would pass. A `failover` store moves to its next
-    /// store when one fails, and a mark missing from that one doesn't mean it was never set.
+    /// a cache store [`verify_once`](TwoFactor::verify_once) or [`attempt`](TwoFactor::attempt)
+    /// can't trust: the default store, which rate limits use, and `TWO_FACTOR_CACHE_STORE`.
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
         let config = app.config();
         let two_factor = effective_config(config);
         two_factor.validate()?;
 
-        let cache = &config.cache;
-        let name = two_factor.cache_store.as_deref().unwrap_or(&cache.default);
+        check_store(config, &config.cache.default)?;
 
-        match cache.stores.get(name) {
-            Some(StoreConfig::Discard) => Err(laravel::Error::msg(format!(
-                "two-factor needs a cache store that keeps values, and `{name}` is a discard store"
-            ))),
-            Some(StoreConfig::Failover(_)) => Err(laravel::Error::msg(format!(
-                "two-factor needs one cache store it can trust, and `{name}` is a failover store; \
-                 set TWO_FACTOR_CACHE_STORE to one of its stores"
-            ))),
-            None if two_factor.cache_store.is_some() => Err(laravel::Error::msg(format!(
-                "two-factor's cache store `{name}` isn't defined"
-            ))),
-            _ => Ok(()),
+        if let Some(name) = &two_factor.cache_store {
+            if !config.cache.stores.contains_key(name) {
+                return Err(laravel::Error::msg(format!(
+                    "two-factor's cache store `{name}` isn't defined"
+                )));
+            }
+            check_store(config, name)?;
         }
+
+        Ok(())
+    }
+}
+
+/// Refuses a cache store whose answers two-factor can't trust. A `discard` store's `add` always
+/// returns `false`, so no code would pass, and its compare and swap always succeeds, so no rate
+/// limit would hold. A `failover` store moves to its next store when one fails, and a mark or a
+/// count missing from that one doesn't mean it was never set.
+fn check_store(config: &Config, name: &str) -> laravel::Result<()> {
+    match config.cache.stores.get(name) {
+        Some(StoreConfig::Discard) => Err(laravel::Error::msg(format!(
+            "two-factor needs a cache store that keeps values, and `{name}` is a discard store"
+        ))),
+        Some(StoreConfig::Failover(_)) => Err(laravel::Error::msg(format!(
+            "two-factor needs one cache store it can trust, and `{name}` is a failover store; \
+             use one of its stores instead"
+        ))),
+        _ => Ok(()),
     }
 }
 

@@ -26,7 +26,7 @@ Application::configure().with_providers(|providers| {
 
 ## Usage
 
-Take a `TwoFactor` as a handler argument. It carries the application's config, and the name the app shows above the code is `APP_NAME`.
+Take a `TwoFactor` as a handler argument, or call `TwoFactor::from_app()`. Either way it carries the application's config, and the name the app shows above the code is `APP_NAME`. `TwoFactor::new` and `TwoFactor::default` take the config you give them, for code outside the application. Whichever you use, `verify_once` and `attempt` refuse a `discard` or `failover` cache store.
 
 ### Turning it on
 
@@ -93,11 +93,10 @@ Then the user types the code their app shows. A code that passes proves they sca
 # #[model] pub struct User { pub id: i64, pub email: String, #[serde(skip)] pub two_factor_secret: Option<Encrypted<String>>, #[serde(skip)] pub two_factor_recovery_codes: Option<Encrypted<Vec<String>>>, pub two_factor_confirmed_at: Option<Timestamp>, pub created_at: Timestamp, pub updated_at: Timestamp }
 use laravel::db;
 use laravel::model::update;
-use laravel::rate_limit::{self, Limit};
 use laravel_two_factor::{RecoveryCodes, Secret, TwoFactor};
 
 async fn confirm(two_factor: TwoFactor, user_id: i64, code: String) -> laravel::Result<Option<Vec<String>>> {
-    rate_limit::attempt(&format!("two-factor-confirm:{user_id}"), Limit::per_minute(5)).await??;
+    two_factor.attempt(&user_id.to_string()).await??;
 
     let recovery_codes = db::transaction(async |_| {
         let mut user = User::query()
@@ -136,32 +135,47 @@ async fn confirm(two_factor: TwoFactor, user_id: i64, code: String) -> laravel::
 
 ### Logging in
 
-Limit the tries first, then check the code with `verify_once` and a key for the user, such as their ID. Only a user who confirmed two-factor gets this far:
+Limit the tries first. Then, in a transaction, load the user again and lock their row, so the secret you check is the current one and two-factor is still on. Check the code with `verify_once` and a key for the user, such as their ID, and log them in only once the transaction commits:
 
 ```rust
 # use laravel::crypt::Encrypted; use laravel::model::model; use laravel::time::Timestamp;
 # #[model] pub struct User { pub id: i64, pub email: String, #[serde(skip)] pub two_factor_secret: Option<Encrypted<String>>, #[serde(skip)] pub two_factor_recovery_codes: Option<Encrypted<Vec<String>>>, pub two_factor_confirmed_at: Option<Timestamp>, pub created_at: Timestamp, pub updated_at: Timestamp }
-use laravel::rate_limit::{self, Limit};
+use laravel::db;
 use laravel_two_factor::{Secret, TwoFactor};
 
-async fn challenge(two_factor: TwoFactor, user: User, code: String) -> laravel::Result<bool> {
-    // Five tries a minute per user. Past that, the response is a 429.
-    rate_limit::attempt(&format!("two-factor-challenge:{}", user.id), Limit::per_minute(5)).await??;
+async fn challenge(two_factor: TwoFactor, user_id: i64, code: String) -> laravel::Result<bool> {
+    // Five tries a minute per user, shared with recovery codes. Past that, the response is a 429.
+    two_factor.attempt(&user_id.to_string()).await??;
 
-    let (Some(stored), Some(_)) = (&user.two_factor_secret, &user.two_factor_confirmed_at) else {
-        return Ok(false);
-    };
-    let secret: Secret = stored.parse()?;
+    let passed = db::transaction(async |_| {
+        let user = User::query()
+            .filter(User::id.eq(user_id))
+            .lock_for_update()
+            .first_or_fail()
+            .await?;
+        let (Some(stored), Some(_)) = (&user.two_factor_secret, &user.two_factor_confirmed_at) else {
+            return Ok(false);
+        };
+        let secret: Secret = stored.parse()?;
 
-    two_factor.verify_once(&secret, &code, &user.id.to_string()).await
+        two_factor.verify_once(&secret, &code, &user_id.to_string()).await
+    })
+    .await?;
+
+    // Committed: log the user in only now.
+    Ok(passed)
 }
 ```
 
-Each counter, the period a code belongs to, passes once per user. After a code passes, its counter and every earlier one in the window fail for that user until they expire. That isn't a limit on guesses, though. Without the rate limit, someone could try every code. The `Throttle` middleware on the route works too.
+Each counter, the period a code belongs to, passes once per user. After a code passes, its counter and every earlier one in the window fail for that user until they expire. That isn't a limit on guesses, though. Without the rate limit, someone could try every code. `attempt` counts tries per user, five a minute, and logins and recovery codes share that count, so five is the cap for both together. It keeps the count in the default cache store, as every rate limit does, so the service provider refuses a `discard` or `failover` default store too.
 
 `verify_once` keeps its marks in the default cache store, or the one `TWO_FACTOR_CACHE_STORE` names. With more than one process, such as several servers or workers, use a store they share, like `database` or `redis`, and keep their clocks in sync. The `memory` store only works for a single process. The service provider won't start with a `discard` store, whose `add` always fails so no code would pass, or with a `failover` store, which can move to another store that never saw a mark. A mark the store loses before it expires, to a restart, an eviction or a flush, lets its code pass once more.
 
-With the `database` cache store, a `verify_once` call inside a transaction on the cache's connection writes its mark in that transaction. Its answer is only final once the transaction commits. So log the user in after the commit, or give the cache its own connection with `DB_CACHE_CONNECTION`.
+With the `database` cache store, a `verify_once` call inside a transaction on the cache's connection writes its mark in that transaction. Its answer is only final once the transaction commits. So log the user in after the commit, as the examples do, or give the cache its own connection with `DB_CACHE_CONNECTION`.
+
+On SQLite, that own connection must not be to the same database file. The transaction holds the file's write lock, so the cache's write on the second connection fails with "database is locked". Either share the transaction's connection and log the user in after the commit, or keep the marks in a separate database file or in Redis, with a store of their own that `TWO_FACTOR_CACHE_STORE` names.
+
+A `verify_once` call that's dropped partway, such as by a timeout, can still use up counters: the earlier ones it marked first, and its own when it got that far.
 
 Codes ignore spaces and hyphens, so `123 456` passes, and a code that starts with a zero keeps it.
 
@@ -180,18 +194,18 @@ assert!(!RecoveryCodes::redeem(&mut codes, &code));
 assert_eq!(codes.len(), 8);
 ```
 
-Two requests with the same code could both read the old codes before either saves. So limit the tries, redeem inside a transaction that locks the user's row, and log the user in only once it commits. Only a user who confirmed two-factor can redeem:
+Two requests with the same code could both read the old codes before either saves. So limit the tries with the same `attempt` as logins, redeem inside a transaction that locks the user's row, and log the user in only once it commits. Only a user who confirmed two-factor can redeem:
 
 ```rust
 # use laravel::crypt::Encrypted; use laravel::model::model; use laravel::time::Timestamp;
 # #[model] pub struct User { pub id: i64, pub email: String, #[serde(skip)] pub two_factor_secret: Option<Encrypted<String>>, #[serde(skip)] pub two_factor_recovery_codes: Option<Encrypted<Vec<String>>>, pub two_factor_confirmed_at: Option<Timestamp>, pub created_at: Timestamp, pub updated_at: Timestamp }
 use laravel::db;
 use laravel::model::update;
-use laravel::rate_limit::{self, Limit};
-use laravel_two_factor::RecoveryCodes;
+use laravel_two_factor::{RecoveryCodes, TwoFactor};
 
-async fn recover(user_id: i64, code: String) -> laravel::Result<bool> {
-    rate_limit::attempt(&format!("two-factor-recover:{user_id}"), Limit::per_minute(5)).await??;
+async fn recover(two_factor: TwoFactor, user_id: i64, code: String) -> laravel::Result<bool> {
+    // The same count as logins.
+    two_factor.attempt(&user_id.to_string()).await??;
 
     let redeemed = db::transaction(async |_| {
         let mut user = User::query()
@@ -235,6 +249,8 @@ Set any of these in `.env`:
 | `TWO_FACTOR_SECRET_BYTES` | `20` | Bytes in a new secret, at least 16 |
 | `TWO_FACTOR_CACHE_STORE` | `CACHE_STORE` | The cache store `verify_once` keeps its marks in, neither `discard` nor `failover` |
 
+`CACHE_STORE` itself can't be `discard` or `failover` either, since `attempt` counts tries there.
+
 Or change them in `with_config` with `config.section_mut::<TwoFactorConfig>()`. The application won't start with a value no authenticator app can show, such as 9 digits, a period of 0 or an issuer with a `:`. That includes `APP_NAME` when it stands in for the issuer.
 
 The window allows for a phone whose clock is a little off. At `1`, a code passes for about 90 seconds. At `0`, only for its own 30, and a user who types slowly gets rejected.
@@ -243,7 +259,7 @@ Keep the defaults unless every user's app supports the change. Google Authentica
 
 ## Upgrading from 0.1
 
-0.1.0 kept the last period that passed under `two-factor:{key}:last`, with a lock at `two-factor:{key}:lock`. Now each counter gets its own mark, at `two-factor:{key}:step:{counter}`. The two don't see each other's keys, so don't run old and new workers at once. Stop the old ones, and keep code checks closed for one full window, 90 seconds at the defaults, before you start the new ones. Otherwise a code used in that span can pass once more.
+0.1.0 kept the last period that passed under `two-factor:{key}:last`, with a lock at `two-factor:{key}:lock`. Now each counter gets its own mark, at `two-factor:{key}:step:{counter}`. The two don't see each other's keys, so don't run old and new workers at once. Stop the old ones, and keep code checks closed for `period x (2 x window + 1)` seconds, counted from the last check an old worker made, before you start the new ones. That's 90 seconds at the defaults. Otherwise a code used in that span can pass once more.
 
 ## Secrets from Fortify or google2fa
 
