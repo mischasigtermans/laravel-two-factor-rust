@@ -1,7 +1,13 @@
 //! `TwoFactor` inside a Laravel for Rust application.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
 use laravel::Application;
+use laravel::cache::{MemoryStore, Store};
 use laravel::config::Env;
+use laravel::config::cache::StoreConfig;
 use laravel::testing::MakesHttpRequests;
 use laravel::time::ToSpan;
 use laravel_two_factor::{Secret, TwoFactor, TwoFactorConfig, TwoFactorServiceProvider};
@@ -196,6 +202,152 @@ async fn the_discard_cache_store_stops_the_boot() {
         .to_string();
 
     assert!(error.contains("`discard`"), "{error}");
+}
+
+async fn boot_error(env: &[(&'static str, &'static str)]) -> String {
+    let mut variables = vec![("APP_KEY", "01234567890123456789012345678901"), ("APP_ENV", "testing")];
+    variables.extend_from_slice(env);
+
+    Application::configure()
+        .replace_env(Env::from_iter(variables))
+        .with_providers(|providers| {
+            providers.add(TwoFactorServiceProvider);
+        })
+        .create()
+        .boot()
+        .await
+        .expect_err("booting should fail")
+        .to_string()
+}
+
+#[laravel::test]
+async fn a_failover_cache_store_stops_the_boot() {
+    let error = boot_error(&[("CACHE_STORE", "failover")]).await;
+    assert!(error.contains("`failover` is a failover store"), "{error}");
+
+    let error = boot_error(&[("TWO_FACTOR_CACHE_STORE", "failover")]).await;
+    assert!(error.contains("`failover` is a failover store"), "{error}");
+}
+
+#[laravel::test]
+async fn the_two_factor_cache_store_is_checked_at_boot() {
+    let error = boot_error(&[("TWO_FACTOR_CACHE_STORE", "discard")]).await;
+    assert!(error.contains("`discard` is a discard store"), "{error}");
+
+    let error = boot_error(&[("TWO_FACTOR_CACHE_STORE", "nowhere")]).await;
+    assert!(error.contains("`nowhere` isn't defined"), "{error}");
+}
+
+#[laravel::test]
+async fn verify_once_keeps_its_marks_in_the_two_factor_cache_store() {
+    let app = Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_KEY", "01234567890123456789012345678901"),
+            ("APP_ENV", "testing"),
+            ("TWO_FACTOR_CACHE_STORE", "two-factor"),
+        ]))
+        .with_providers(|providers| {
+            providers.add(TwoFactorServiceProvider);
+        })
+        .with_config(|config, _| {
+            config.cache.add_store("two-factor", StoreConfig::Memory);
+        })
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route.post("/login", login);
+            });
+        })
+        .create();
+    app.travel_to(laravel::time::Timestamp::from_second(1_111_111_111).unwrap());
+    let code = TwoFactor::default().code_at(&secret(), 1_111_111_111);
+    let mark = format!("two-factor:user-1:step:{}", 1_111_111_111 / 30);
+
+    assert_eq!(app.post("/api/login").body(code.clone()).await.text(), "in");
+    assert_eq!(app.post("/api/login").body(code).await.text(), "out");
+
+    let (dedicated, default) = app
+        .scope(async || {
+            Ok::<_, laravel::Error>((
+                laravel::cache::store("two-factor")?.has(&mark).await?,
+                laravel::cache::has(&mark).await?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!((dedicated, default), (true, false));
+}
+
+/// A memory store whose first `add` takes so long the application's clock moves on 90 seconds.
+struct SlowStore {
+    app: Application,
+    slow: Arc<AtomicBool>,
+    memory: MemoryStore,
+}
+
+impl Store for SlowStore {
+    async fn get(&self, key: &str) -> laravel::Result<Option<String>> {
+        self.memory.get(key).await
+    }
+
+    async fn put(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<()> {
+        self.memory.put(key, value, ttl).await
+    }
+
+    async fn add(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<bool> {
+        if self.slow.swap(false, Ordering::SeqCst) {
+            self.app.travel(90.seconds());
+        }
+
+        self.memory.add(key, value, ttl).await
+    }
+
+    async fn increment(&self, key: &str, by: i64) -> laravel::Result<Option<i64>> {
+        self.memory.increment(key, by).await
+    }
+
+    async fn forget(&self, key: &str) -> laravel::Result<bool> {
+        self.memory.forget(key).await
+    }
+
+    async fn flush(&self) -> laravel::Result<()> {
+        self.memory.flush().await
+    }
+}
+
+/// A code that expires while the cache marks it doesn't pass.
+#[laravel::test]
+async fn a_code_that_expires_during_the_check_fails() {
+    let app = app(None);
+    let slow = Arc::new(AtomicBool::new(false));
+    let store = SlowStore {
+        app: app.clone(),
+        slow: Arc::clone(&slow),
+        memory: MemoryStore::default(),
+    };
+    app.scope(async || laravel::cache::manager().add_store("memory", store))
+        .await;
+    app.travel_to(laravel::time::Timestamp::from_second(1_111_111_111).unwrap());
+    let code = TwoFactor::default().code_at(&secret(), 1_111_111_111);
+    let next = TwoFactor::default().code_at(&secret(), 1_111_111_141);
+
+    slow.store(true, Ordering::SeqCst);
+    assert_eq!(app.post("/api/login").body(code).await.text(), "out");
+
+    // Without the slow store, the code of the period it's now passes.
+    app.travel_to(laravel::time::Timestamp::from_second(1_111_111_141).unwrap());
+    assert_eq!(app.post("/api/login").body(next).await.text(), "in");
+}
+
+/// Counters 37079356 and 37079357 both have the code 186519. It passes once, not once each.
+#[laravel::test]
+async fn digits_two_counters_share_pass_once() {
+    let app = app(None);
+    app.travel_to(laravel::time::Timestamp::from_second(37_079_357 * 30).unwrap());
+
+    assert_eq!(app.post("/api/login").body("186519").await.text(), "in");
+
+    app.travel(30.seconds());
+    assert_eq!(app.post("/api/login").body("186519").await.text(), "out");
 }
 
 #[laravel::test]

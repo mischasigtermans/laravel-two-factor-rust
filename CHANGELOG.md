@@ -6,20 +6,29 @@ All notable changes to this project are documented in this file.
 
 **Fixed**
 - `verify_once` no longer relies on a cache lock. Each period gets a mark that the store adds atomically, so a code passes once even when a request outlives its lock, and an older write can't reopen a code.
-- `TwoFactorServiceProvider` refuses to start when the default cache store is `discard`, which would let `verify_once` pass a code any number of times.
+- `TwoFactorServiceProvider` refuses to start when `verify_once`'s cache store is `discard`, whose `add` always returns `false`, so no code would pass. It refuses a `failover` store too, which can move to another store when one fails, where a missing mark doesn't mean it was never set.
+- `verify_once` reads the clock again once its counter is marked, and fails a code that expired while the cache was slow. The mark stays.
+- When the same digits are the code of two counters in the window, `verify_at` returns the latest, so `verify_once` uses up both.
 - `TwoFactorConfig::validate` refuses a period over a day (86400 seconds), which could overflow how long a code stays valid.
 - `TwoFactorConfig::validate` refuses an issuer with a `:`, which the `otpauth://` label uses to split the issuer from the account. The service provider checks `APP_NAME` too when it stands in for the issuer.
 - Reading a base32 secret refuses a length or last character no bytes encode to, such as 17 characters, instead of dropping the extra bits.
 
 **Changed**
-- Codes and recovery codes are compared with the `subtle` crate.
+- Codes and recovery codes are compared with the `subtle` crate, which compares every byte of every candidate and picks the match without branching.
+- `try_qr_code_svg` refuses an account with a `:`, with `Error::InvalidAccount`, and `qr_code_svg` panics on one.
 - `qr_code_svg` says its SVG is at least 192 pixels wide.
-- The README confirms two-factor with the code the user types, limits tries before `verify_once`, and redeems recovery codes in a transaction that locks the user's row.
-- The README says which cache stores `verify_once` works with.
+- The README keeps a new secret pending until it's confirmed, refuses to replace a confirmed one, confirms with `verify_once` in a transaction that locks the user's row, and limits tries on confirming, logging in and recovering.
+- The README says which cache stores `verify_once` works with, that marks a store loses early let a code pass again, that workers need synchronized clocks, and that with the `database` cache store the answer is final only once the surrounding transaction commits.
+- The docs say a counter (period) passes once, rather than a code.
 
 **Added**
 - `try_qr_code_svg`, which returns `Error::QrCode` for a URL too long for a QR code, where `qr_code_svg` panics.
 - `MAX_PERIOD`, the longest period a config may have.
+- `try_url`, which refuses an account with a `:`, and `Error::InvalidAccount`.
+- `TwoFactorConfig::cache_store`, read from `TWO_FACTOR_CACHE_STORE`, to keep `verify_once`'s marks in a store of their own.
+
+**Upgrading**
+- 0.1.0 workers keep `two-factor:{key}:last` and `two-factor:{key}:lock`, and new ones `two-factor:{key}:step:{counter}`, so don't run both at once. Stop the old workers and keep code checks closed for one full window (90 seconds at the defaults) before starting the new ones, or accept that a code used in that span can pass once more.
 
 ## [0.1.0] - 2026-12-02
 

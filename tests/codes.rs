@@ -245,9 +245,10 @@ fn the_defaults_are_what_every_app_shows() {
             config.period,
             config.window,
             config.algorithm,
-            config.secret_bytes
+            config.secret_bytes,
+            config.cache_store
         ),
-        (None, 6, 30, 1, Algorithm::Sha1, 20)
+        (None, 6, 30, 1, Algorithm::Sha1, 20, None)
     );
 }
 
@@ -359,5 +360,35 @@ fn a_url_too_long_for_a_qr_code_is_an_error() {
     assert_eq!(
         two_factor.try_qr_code_svg(&secret, &"a".repeat(3_000)),
         Err(Error::QrCode)
+    );
+}
+
+#[test]
+fn try_url_refuses_a_colon_in_the_account() {
+    let secret = ascii_secret("12345678901234567890");
+    let two_factor = TwoFactor::default();
+
+    assert_eq!(
+        two_factor.try_url(&secret, "taylor"),
+        Ok(two_factor.url(&secret, "taylor"))
+    );
+    assert_eq!(two_factor.try_url(&secret, "taylor:otwell"), Err(Error::InvalidAccount));
+    assert_eq!(
+        two_factor.try_qr_code_svg(&secret, "taylor:otwell"),
+        Err(Error::InvalidAccount)
+    );
+}
+
+/// Counters 37079356 and 37079357 both have the code 186519 for this secret.
+#[test]
+fn digits_two_counters_share_belong_to_the_latest() {
+    let secret = ascii_secret("12345678901234567890");
+    let two_factor = TwoFactor::default();
+
+    assert_eq!(two_factor.code_at(&secret, 37_079_356 * 30), "186519");
+    assert_eq!(two_factor.code_at(&secret, 37_079_357 * 30), "186519");
+    assert_eq!(
+        two_factor.verify_at(&secret, "186519", 37_079_357 * 30),
+        Some(37_079_357)
     );
 }

@@ -1,4 +1,4 @@
-use subtle::ConstantTimeEq;
+use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
 
 /// One-time codes a user keeps for when their phone is gone. Each code logs in once.
 ///
@@ -38,18 +38,23 @@ impl RecoveryCodes {
     /// Panics when the operating system can't provide random bytes.
     pub fn redeem(codes: &mut [String], code: &str) -> bool {
         let code = code.trim();
-        // Compare with every code, so the time taken doesn't tell which one matched.
-        let found = codes.iter().enumerate().fold(None, |found, (index, candidate)| {
-            found.or(bool::from(candidate.as_bytes().ct_eq(code.as_bytes())).then_some(index))
-        });
+        // Compare every byte of every code, and pick the match without branching, so the time
+        // taken doesn't tell which one matched.
+        let mut found = Choice::from(0);
+        let mut matched = 0;
 
-        match found {
-            Some(index) => {
-                codes[index] = Self::code();
-                true
-            }
-            None => false,
+        for (index, candidate) in (0u64..).zip(codes.iter()) {
+            let equal = candidate.as_bytes().ct_eq(code.as_bytes());
+            matched.conditional_assign(&index, equal);
+            found |= equal;
         }
+
+        if !bool::from(found) {
+            return false;
+        }
+
+        codes[usize::try_from(matched).expect("an index into the codes")] = Self::code();
+        true
     }
 
     fn code() -> String {
