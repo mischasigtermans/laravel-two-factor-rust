@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.2.0] - 2026-12-02
 
 **Added**
 - `TwoFactor::attempt`: one rate limit per user for confirming, logging in and recovery codes. Five tries, then one more every 12 seconds.
