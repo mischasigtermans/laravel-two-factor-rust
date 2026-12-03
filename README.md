@@ -5,7 +5,7 @@
 
 Laravel Two Factor for Rust adds two-factor authentication with codes from an authenticator app to a [Laravel for Rust](https://laravel.com/rust) app. Codes follow RFC 6238, so they work with Google Authenticator, 1Password, Authy and any app that scans a QR code.
 
-Try it live on [mischa.sigtermans.me](https://mischa.sigtermans.me/project/laravel-two-factor-rust).
+Try it live on [mischa.sigtermans.me](https://mischa.sigtermans.me/project/laravel-two-factor-rust#demo).
 
 ## Installation
 
