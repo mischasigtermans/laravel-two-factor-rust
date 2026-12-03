@@ -7,6 +7,7 @@ description = "Laravel Two Factor for Rust: authenticator app codes, QR codes an
 authors = ["Mischa Sigtermans"]
 license = "MIT"
 repository = "https://github.com/mischasigtermans/laravel-two-factor-rust"
+homepage = "https://mischa.sigtermans.me/project/laravel-two-factor-rust"
 documentation = "https://docs.rs/laravel-two-factor-rust"
 readme = "README.md"
 keywords = ["2fa", "totp", "laravel", "authentication", "otp"]
