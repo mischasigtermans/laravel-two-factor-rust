@@ -20,7 +20,7 @@ name = "laravel_two_factor"
 [dependencies]
 getrandom = "0.4"
 hmac = "0.13"
-laravel = { package = "laravel-rust", version = "0.1.2", default-features = false }
+laravel = { package = "laravel-rust", version = "0.2", default-features = false }
 qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 sha1 = "0.11"
 sha2 = "0.11"
@@ -29,7 +29,7 @@ thiserror = "2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros"] }
-laravel = { package = "laravel-rust", version = "0.1.2", default-features = false, features = ["database-sqlite"] }
+laravel = { package = "laravel-rust", version = "0.2", default-features = false, features = ["database-sqlite"] }
 
 [lints.rust]
 unsafe_code = "forbid"
