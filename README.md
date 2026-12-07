@@ -315,6 +315,7 @@ Override the views at `resources/views/vendor/one-time-passwords/`: `email-form.
 | `ONE_TIME_PASSWORDS_REDIRECT_SUCCESSFUL_AUTHENTICATION_TO` | `/dashboard` | `redirect_successful_authentication_to` |
 | `ONE_TIME_PASSWORDS_MAX_ATTEMPTS_PER_USER` | `5` | `rate_limit_attempts.max_attempts_per_user` |
 | `ONE_TIME_PASSWORDS_TIME_WINDOW_IN_SECONDS` | `60` | `rate_limit_attempts.time_window_in_seconds` |
+| `ONE_TIME_PASSWORDS_THROTTLE` | `20` | none: posts to the login form per IP address a minute, `0` turns it off |
 | `ONE_TIME_PASSWORDS_CHANNELS` | `mail` | the notification's `via` |
 | `ONE_TIME_PASSWORDS_LOCALE` | `en` | none, PHP uses the app locale. One of `ar`, `de`, `en`, `fr`, `nl`, `pt_BR`, `pt_PT` or `ru` |
 
@@ -326,7 +327,8 @@ Override the views at `resources/views/vendor/one-time-passwords/`: `email-form.
 - Users need an `i64` key, and the login form finds them by an `email` column.
 - Messages are compiled in, picked by `ONE_TIME_PASSWORDS_LOCALE` rather than the app's locale. PHP leaves `rate_limit_exceeded` untranslated in most locales, and so does this port.
 - The login form is server-rendered HTML, with no Livewire live updates and no Flux OTP input. The resend button doesn't show "Code sent" for two seconds. Its state lives in the session, and `http::mount` takes what PHP's `mount()` takes.
-- Rate limits use Laravel for Rust's token bucket. After five tries, one more comes back every 12 seconds, where PHP resets its window after 60. The form's send limit of ten a minute per address works the same way.
+- Rate limits use Laravel for Rust's token bucket. After five tries, one more comes back every 12 seconds, where PHP resets its window after 60. The form's send limit of ten a minute per address works the same way, and counts the address lowercased, so changing its case doesn't get around it.
+- Added: the form's POST routes allow 20 requests a minute per IP address (`ONE_TIME_PASSWORDS_THROTTLE`), on top of PHP's two limits. It slows guessing and address lookups across many accounts from one client.
 - A failed consume takes at least 100 ms, as with PHP's `Timebox`. The code is compared in constant time. When two requests consume one code at once, only one passes.
 - The CLI command is `one-time-passwords:prune`, not `model:prune`.
 

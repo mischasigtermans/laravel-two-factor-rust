@@ -845,6 +845,41 @@ async fn changing_the_emails_case_doesnt_get_around_the_send_limit(app: Applicat
 }
 
 #[laravel::test(app = create_app)]
+async fn one_client_gets_twenty_form_posts_a_minute(app: Application) {
+    for index in 0..20 {
+        app.post("/one-time-password/email")
+            .form([("email", format!("nobody{index}@example.com"))])
+            .await
+            .assert_redirect();
+    }
+
+    app.post("/one-time-password")
+        .form([("one_time_password", "123456")])
+        .await
+        .assert_status(429);
+    app.post("/one-time-password/email")
+        .with_ip([203, 0, 113, 10])
+        .form([("email", "nobody@example.com")])
+        .await
+        .assert_redirect();
+    app.get("/one-time-password").await.assert_ok();
+}
+
+#[laravel::test]
+async fn the_form_throttle_comes_from_the_config() {
+    for (throttle, last) in [("2", 429), ("0", 302)] {
+        let app = configure()
+            .with_envs([("ONE_TIME_PASSWORDS_THROTTLE", throttle)])
+            .create();
+        for _ in 0..2 {
+            app.post("/one-time-password/change-email").await.assert_redirect();
+        }
+
+        app.post("/one-time-password/change-email").await.assert_status(last);
+    }
+}
+
+#[laravel::test(app = create_app)]
 async fn the_form_goes_back_to_the_email_form(app: Application) {
     app.scope(async || user("taylor@example.com").await).await;
     let _notifications = notification::fake();

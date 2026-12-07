@@ -95,6 +95,10 @@ pub struct OneTimePasswordsConfig {
     /// PHP's `rate_limit_attempts.time_window_in_seconds`.
     #[env("ONE_TIME_PASSWORDS_TIME_WINDOW_IN_SECONDS", default = 60)]
     pub time_window_in_seconds: u32,
+    /// How many posts one client (an IP address) may make to the login form a minute, across all
+    /// addresses. Not in PHP. `0` turns the limit off.
+    #[env("ONE_TIME_PASSWORDS_THROTTLE", default = 20)]
+    pub throttle: u32,
     /// The channels [`OneTimePasswordNotification`] sends on: `mail`, `sms` or both, separated by
     /// commas. Empty sends mail, as PHP does.
     #[env("ONE_TIME_PASSWORDS_CHANNELS", separator = ",")]
@@ -491,6 +495,9 @@ impl<U: HasOneTimePasswords> OneTimePasswordsServiceProvider<U> {
     /// | `POST` | `/one-time-password/resend` | [`http::resend_code`] |
     /// | `POST` | `/one-time-password/change-email` | [`http::display_email_form`] |
     /// | `POST` | `/one-time-password` | [`http::submit_one_time_password`] |
+    ///
+    /// The POST routes share a per-IP limit of
+    /// [`throttle`](OneTimePasswordsConfig::throttle) requests a minute.
     #[must_use]
     pub fn login_routes(mut self) -> Self {
         self.login_routes = true;

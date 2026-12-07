@@ -9,7 +9,8 @@
 use laravel::auth::{Auth, RedirectIfAuthenticated};
 use laravel::container::Registrar;
 use laravel::db::col;
-use laravel::http::{Redirect, Request};
+use laravel::http::middleware::Throttle;
+use laravel::http::{MiddlewareGroup, Redirect, Request};
 use laravel::rate_limit::{self, Limit};
 use laravel::validation::{InvalidInput, ValidRequest};
 use laravel::view::View;
@@ -29,13 +30,22 @@ pub const USER_NOT_FOUND: &str = "We could not find a user with that email addre
 pub const SENDS_PER_MINUTE: u32 = 10;
 
 pub(crate) fn routes<U: HasOneTimePasswords>(app: &mut Registrar) {
-    app.routing().web(|route| {
+    let max = app.config().section::<super::OneTimePasswordsConfig>().throttle;
+    let throttle = if max == 0 {
+        MiddlewareGroup::new()
+    } else {
+        MiddlewareGroup::new().with(Throttle::per_minute(max).bucket("one-time-passwords"))
+    };
+
+    app.routing().web(move |route| {
         route.middleware(RedirectIfAuthenticated).group(|route| {
             route.get(PATH, show::<U>);
-            route.post(PATH, submit_one_time_password::<U>);
-            route.post("/one-time-password/email", submit_email::<U>);
-            route.post("/one-time-password/resend", resend_code::<U>);
-            route.post("/one-time-password/change-email", display_email_form);
+            route.middleware(throttle).group(|route| {
+                route.post(PATH, submit_one_time_password::<U>);
+                route.post("/one-time-password/email", submit_email::<U>);
+                route.post("/one-time-password/resend", resend_code::<U>);
+                route.post("/one-time-password/change-email", display_email_form);
+            });
         });
     });
 }
