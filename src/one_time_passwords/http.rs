@@ -66,32 +66,51 @@ struct Page {
     messages: &'static super::Messages,
 }
 
-/// `GET /one-time-password`: the email form, or the code form once a code was sent. As the
-/// component's `mount`, `?email=` skips the email form without sending a code, and `?redirect_to=`
-/// sets where the login goes, a path on this site.
+/// The parameters of the component's `mount()`, which a Blade view passes in PHP. The application
+/// sets them in its own handler and calls [`mount`]; the visitor can't change them.
+#[derive(Clone, Debug, Default)]
+pub struct Mount {
+    /// A fixed address: the form skips the email form without sending a code.
+    pub email: Option<String>,
+    /// Where the login goes, a path on this site. Without it, or when it isn't a local path,
+    /// [`redirect_successful_authentication_to`](super::OneTimePasswordsConfig::redirect_successful_authentication_to).
+    pub redirect_to: Option<String>,
+}
+
+/// `GET /one-time-password`: the email form, or the code form once a code was sent.
 ///
 /// # Errors
 ///
 /// Fails when the request has no session.
 pub async fn show<U: HasOneTimePasswords>(request: Request) -> laravel::Result<View> {
-    let session = request.session()?;
-    let query = query(&request);
+    render(&request)
+}
 
-    if let Some(email) = query.iter().find(|(name, _)| name == "email").map(|(_, value)| value)
-        && !email.is_empty()
-    {
-        session.put(EMAIL, email);
+/// Renders the form with the application's [`Mount`] settings, as `<livewire:one-time-password
+/// email="..." redirect-to="..." />` does, from a route the application registers itself. The
+/// form's own routes from [`login_routes`](super::OneTimePasswordsServiceProvider::login_routes)
+/// handle what the visitor submits.
+///
+/// # Errors
+///
+/// Fails when the request has no session.
+pub fn mount(request: &Request, mount: Mount) -> laravel::Result<View> {
+    let session = request.session()?;
+
+    if let Some(email) = mount.email.filter(|email| !email.is_empty()) {
+        session.put(EMAIL, &email);
         session.put(FIXED_EMAIL, true);
     }
-    if let Some(path) = query
-        .iter()
-        .find(|(name, _)| name == "redirect_to")
-        .map(|(_, value)| value)
-        && is_local_path(path)
-    {
-        session.put(REDIRECT_TO, path);
+    match mount.redirect_to.filter(|path| is_local_path(path)) {
+        Some(path) => session.put(REDIRECT_TO, &path),
+        None => session.forget(REDIRECT_TO),
     }
 
+    render(request)
+}
+
+fn render(request: &Request) -> laravel::Result<View> {
+    let session = request.session()?;
     let config = super::config();
     let email: Option<String> = session.get(EMAIL);
     let page = Page {
@@ -226,38 +245,4 @@ fn is_local_path(path: &str) -> bool {
     path.starts_with('/')
         && !path.starts_with("//")
         && !path.bytes().any(|byte| byte.is_ascii_control() || byte == b'\\')
-}
-
-fn query(request: &Request) -> Vec<(String, String)> {
-    request
-        .uri()
-        .query()
-        .unwrap_or_default()
-        .split('&')
-        .filter_map(|pair| {
-            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-            Some((decode(name)?, decode(value)?))
-        })
-        .collect()
-}
-
-fn decode(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-
-    while index < bytes.len() {
-        match bytes[index] {
-            b'+' => decoded.push(b' '),
-            b'%' => {
-                let hex = text.get(index + 1..index + 3)?;
-                decoded.push(u8::from_str_radix(hex, 16).ok()?);
-                index += 2;
-            }
-            byte => decoded.push(byte),
-        }
-        index += 1;
-    }
-
-    String::from_utf8(decoded).ok()
 }

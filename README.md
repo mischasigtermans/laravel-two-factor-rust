@@ -279,7 +279,26 @@ The text goes through Laravel for Rust's [SMS](https://laravel.com/rust/docs/sms
 
 ### The login form
 
-`OneTimePasswordsServiceProvider::new().login_routes()` adds the port of PHP's Livewire component: a page at `/one-time-password` that asks for an email address, sends a code, and logs the user in. `?email=` skips the first step, and `?redirect_to=/path` sets where the login goes. Override the views at `resources/views/vendor/one-time-passwords/`: `email-form.html`, `one-time-password-form.html` and `mail.html`.
+`OneTimePasswordsServiceProvider::new().login_routes()` adds the port of PHP's Livewire component: a page at `/one-time-password` that asks for an email address, sends a code, and logs the user in. After the login it goes to `ONE_TIME_PASSWORDS_REDIRECT_SUCCESSFUL_AUTHENTICATION_TO`.
+
+PHP's component takes `email` and `redirect-to` from the Blade view that mounts it. Here your own handler passes them to `http::mount`, and the visitor can't set either:
+
+```rust
+use laravel::http::Request;
+use laravel::view::View;
+use laravel_two_factor::one_time_passwords::http::{self, Mount};
+
+async fn checkout_login(request: Request) -> laravel::Result<View> {
+    http::mount(&request, Mount {
+        email: None,
+        redirect_to: Some("/checkout".into()),
+    })
+}
+```
+
+A fixed `email` skips the first step. A `redirect_to` that isn't a path on this site, such as `//evil.test` or one with a control character or backslash, falls back to the config. The form's routes still come from `login_routes()`.
+
+Override the views at `resources/views/vendor/one-time-passwords/`: `email-form.html`, `one-time-password-form.html` and `mail.html`.
 
 ### Events and actions
 
@@ -306,7 +325,7 @@ The text goes through Laravel for Rust's [SMS](https://laravel.com/rust/docs/sms
 - The methods take the request, which PHP reads from the container, and `attempt_login_using_one_time_password` takes the `Auth` guard.
 - Users need an `i64` key, and the login form finds them by an `email` column.
 - Messages are compiled in, picked by `ONE_TIME_PASSWORDS_LOCALE` rather than the app's locale. PHP leaves `rate_limit_exceeded` untranslated in most locales, and so does this port.
-- The login form is server-rendered HTML, with no Livewire live updates and no Flux OTP input. The resend button doesn't show "Code sent" for two seconds.
+- The login form is server-rendered HTML, with no Livewire live updates and no Flux OTP input. The resend button doesn't show "Code sent" for two seconds. Its state lives in the session, and `http::mount` takes what PHP's `mount()` takes.
 - Rate limits use Laravel for Rust's token bucket. After five tries, one more comes back every 12 seconds, where PHP resets its window after 60. The form's send limit of ten a minute per address works the same way.
 - A failed consume takes at least 100 ms, as with PHP's `Timebox`. The code is compared in constant time. When two requests consume one code at once, only one passes.
 - The CLI command is `one-time-passwords:prune`, not `model:prune`.

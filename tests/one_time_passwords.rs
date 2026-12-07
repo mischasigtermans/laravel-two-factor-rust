@@ -14,6 +14,8 @@ use laravel::notification::{self, ReceivesMail};
 use laravel::sms::PhoneNumber;
 use laravel::testing::prelude::*;
 use laravel::time::{Timestamp, ToSpan};
+use laravel::view::View;
+use laravel_two_factor::one_time_passwords::http::{self, Mount};
 use laravel_two_factor::one_time_passwords::{
     ConsumeOneTimePasswordResult, DoNotEnforceOrigin, FailedToConsumeOneTimePassword, HasOneTimePasswords,
     OneTimePassword, OneTimePasswordCode, OneTimePasswordGenerator, OneTimePasswordMail, OneTimePasswordNotification,
@@ -129,6 +131,28 @@ async fn attempt(auth: Auth<User>, request: Request) -> laravel::Result<String> 
     Ok(result.validation_message().to_owned() + "|" + result.as_str())
 }
 
+const HOSTILE_REDIRECTS: [&str; 7] = [
+    "//evil.test",
+    "https://evil.test",
+    "/\t/evil.test",
+    "/\r/evil.test",
+    "/\n/evil.test",
+    "/\\evil.test",
+    "/a\\..\\\\evil.test",
+];
+
+/// `GET /mounted`: the application's page with the form, as
+/// `<livewire:one-time-password email="..." redirect-to="..." />`.
+async fn mounted(request: Request) -> laravel::Result<View> {
+    let redirect_to = match request.header("x-hostile-redirect") {
+        Some(index) => Some(HOSTILE_REDIRECTS[index.parse::<usize>().unwrap()].to_owned()),
+        None => request.header("x-redirect").map(str::to_owned),
+    };
+    let email = request.header("x-email").map(str::to_owned);
+
+    http::mount(&request, Mount { email, redirect_to })
+}
+
 fn configure() -> ApplicationBuilder {
     configure_with(OneTimePasswordsServiceProvider::<User>::new().login_routes())
 }
@@ -155,6 +179,7 @@ fn configure_with(provider: OneTimePasswordsServiceProvider<User>) -> Applicatio
                 route.post("/send", send_code);
                 route.post("/consume", consume);
                 route.post("/attempt", attempt);
+                route.get("/mounted", mounted);
             });
         })
 }
@@ -726,7 +751,9 @@ async fn the_form_takes_a_fixed_email_and_a_redirect(app: Application) {
     let code = app.post("/create").header("user-agent", BROWSER).await.text();
 
     let page = app
-        .get("/one-time-password?email=taylor%40example.com&redirect_to=%2Fhome")
+        .get("/mounted")
+        .header("x-email", "taylor@example.com")
+        .header("x-redirect", "/home")
         .await;
     page.assert_view_is("one-time-passwords::one-time-password-form")
         .assert_view_has("is_fixed_email", true);
@@ -741,24 +768,34 @@ async fn the_form_takes_a_fixed_email_and_a_redirect(app: Application) {
 }
 
 #[laravel::test(app = create_app)]
+async fn the_query_string_sets_neither_the_email_nor_the_redirect(app: Application) {
+    app.scope(async || user("taylor@example.com").await).await;
+    let code = app.post("/create").header("user-agent", BROWSER).await.text();
+
+    let page = app
+        .get("/one-time-password?email=taylor%40example.com&redirect_to=%2Fhome")
+        .await;
+    page.assert_view_is("one-time-passwords::email-form");
+
+    app.post("/one-time-password")
+        .with_cookies_from(&page)
+        .header("user-agent", BROWSER)
+        .form([("one_time_password", code.as_str())])
+        .await
+        .assert_guest();
+}
+
+#[laravel::test(app = create_app)]
 async fn the_form_refuses_a_redirect_to_another_site(app: Application) {
     app.scope(async || user("taylor@example.com").await).await;
 
-    for redirect_to in [
-        "%2F%2Fevil.test",
-        "https%3A%2F%2Fevil.test",
-        "%2F%09%2Fevil.test",
-        "%2F%0D%2Fevil.test",
-        "%2F%0A%2Fevil.test",
-        "%2F%5Cevil.test",
-        "%2Fa%5C..%5C%5Cevil.test",
-    ] {
+    for index in 0..HOSTILE_REDIRECTS.len() {
         app.travel(1.minutes());
         let code = app.post("/create").header("user-agent", BROWSER).await.text();
         let page = app
-            .get(format!(
-                "/one-time-password?email=taylor%40example.com&redirect_to={redirect_to}"
-            ))
+            .get("/mounted")
+            .header("x-email", "taylor@example.com")
+            .header("x-hostile-redirect", index.to_string())
             .await;
 
         app.post("/one-time-password")
