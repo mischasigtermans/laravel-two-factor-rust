@@ -64,7 +64,7 @@ pub use self::actions::{
 pub use self::events::{FailedToConsumeOneTimePassword, OneTimePasswordSuccessfullyConsumed};
 pub use self::generator::{NumericOneTimePasswordGenerator, OneTimePasswordGenerator};
 pub use self::messages::Messages;
-pub use self::model::{OneTimePassword, Prune};
+pub use self::model::{OneTimePassword, OneTimePasswordCode, Prune};
 pub use self::notification::{OneTimePasswordMail, OneTimePasswordNotification, OneTimePasswordRecipient};
 pub use self::origin::{DefaultOriginEnforcer, DoNotEnforceOrigin, OriginEnforcer};
 

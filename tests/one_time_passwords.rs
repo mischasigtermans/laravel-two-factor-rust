@@ -16,8 +16,8 @@ use laravel::testing::prelude::*;
 use laravel::time::{Timestamp, ToSpan};
 use laravel_two_factor::one_time_passwords::{
     ConsumeOneTimePasswordResult, DoNotEnforceOrigin, FailedToConsumeOneTimePassword, HasOneTimePasswords,
-    OneTimePassword, OneTimePasswordGenerator, OneTimePasswordNotification, OneTimePasswordRecipient,
-    OneTimePasswordSuccessfullyConsumed, OneTimePasswordsServiceProvider,
+    OneTimePassword, OneTimePasswordCode, OneTimePasswordGenerator, OneTimePasswordMail, OneTimePasswordNotification,
+    OneTimePasswordRecipient, OneTimePasswordSuccessfullyConsumed, OneTimePasswordsServiceProvider,
 };
 
 #[model]
@@ -90,14 +90,22 @@ async fn create_code(request: Request) -> laravel::Result<String> {
     let minutes = request.header("x-minutes").map(|minutes| minutes.parse().unwrap());
     let user = user_from(&request).await?;
 
-    Ok(user.create_one_time_password(&request, minutes).await?.password)
+    Ok(user
+        .create_one_time_password(&request, minutes)
+        .await?
+        .password
+        .into_string())
 }
 
 /// `POST /send`: `$user->sendOneTimePassword()`.
 async fn send_code(request: Request) -> laravel::Result<String> {
     let user = user_from(&request).await?;
 
-    Ok(user.send_one_time_password(&request, None).await?.password)
+    Ok(user
+        .send_one_time_password(&request, None)
+        .await?
+        .password
+        .into_string())
 }
 
 /// `POST /consume`: `$user->consumeOneTimePassword($code)`, answering with the result.
@@ -439,8 +447,8 @@ async fn the_submitted_codes_own_origin_is_checked() {
         .assert_ok();
     app.scope(async || {
         let mut rows = OneTimePassword::query().order_by(OneTimePassword::id).get().await?;
-        update!(rows[0] { password: "123456" }).await?;
-        update!(rows[1] { password: "654321" }).await
+        update!(rows[0] { password: OneTimePasswordCode::from("123456") }).await?;
+        update!(rows[1] { password: OneTimePasswordCode::from("654321") }).await
     })
     .await
     .unwrap();
@@ -505,6 +513,32 @@ async fn the_code_is_mailed(app: Application) {
                     })
             })
     });
+}
+
+#[laravel::test(app = create_app)]
+async fn debug_output_hides_the_code(app: Application) {
+    app.scope(async || user("taylor@example.com").await).await;
+    let notifications = notification::fake();
+
+    let code = app.post("/send").header("user-agent", BROWSER).await.assert_ok().text();
+    let row = rows(&app).await.remove(0);
+    let sent = notifications.sent::<OneTimePasswordNotification>().remove(0);
+    let mail = OneTimePasswordMail {
+        subject: String::new(),
+        title: String::new(),
+        intro: String::new(),
+        password: row.password.clone(),
+        outro: String::new(),
+    };
+
+    for debug in [
+        format!("{row:?}"),
+        format!("{:?}", sent.notification()),
+        format!("{mail:?}"),
+    ] {
+        assert!(!debug.contains(&code), "{debug}");
+        assert!(debug.contains("[redacted]"), "{debug}");
+    }
 }
 
 #[laravel::test]

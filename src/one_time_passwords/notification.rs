@@ -3,7 +3,7 @@ use laravel::notification::{Mail, Notification, ReceivesMail, ReceivesSms, Selec
 use laravel::sms::PhoneNumber;
 use serde::Serialize;
 
-use super::{Channel, HasOneTimePasswords, OneTimePassword};
+use super::{Channel, HasOneTimePasswords, OneTimePassword, OneTimePasswordCode};
 
 /// Where a user's code goes: their [`ReceivesMail`] address, and the number from
 /// [`one_time_password_sms_number`](HasOneTimePasswords::one_time_password_sms_number). The user
@@ -91,7 +91,7 @@ pub struct OneTimePasswordMail {
     /// The line above the code, with `APP_URL` in it.
     pub intro: String,
     /// The code.
-    pub password: String,
+    pub password: OneTimePasswordCode,
     /// The line below the code.
     pub outro: String,
 }

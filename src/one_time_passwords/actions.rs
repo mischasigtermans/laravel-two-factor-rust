@@ -31,7 +31,7 @@ use subtle::ConstantTimeEq;
 
 use super::{
     ConsumeOneTimePasswordResult, FailedToConsumeOneTimePassword, HasOneTimePasswords, OneTimePassword,
-    OneTimePasswordSuccessfullyConsumed,
+    OneTimePasswordCode, OneTimePasswordSuccessfullyConsumed,
 };
 
 /// A boxed future, so the actions can be stored as trait objects.
@@ -76,7 +76,7 @@ pub trait CreateOneTimePasswordAction<U: HasOneTimePasswords>: Send + Sync + 'st
                 .map_err(laravel::Error::from)?;
 
             create!(OneTimePassword {
-                password,
+                password: OneTimePasswordCode::from(password),
                 origin_properties: Some(origin_properties),
                 expires_at: laravel::now().plus(i64::from(minutes).minutes()).timestamp(),
                 authenticatable_type: U::META.morph.to_owned(),

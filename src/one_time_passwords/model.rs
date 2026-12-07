@@ -1,6 +1,12 @@
+use std::borrow::Cow;
+use std::fmt;
+use std::ops::Deref;
+
 use laravel::console::{Console, clap};
+use laravel::db;
 use laravel::model::model;
 use laravel::time::{Dates, Timestamp};
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::HasOneTimePasswords;
@@ -10,9 +16,9 @@ use super::HasOneTimePasswords;
 pub struct OneTimePassword {
     /// The row ID.
     pub id: i64,
-    /// The code, such as `042318`. Left out of JSON and views.
+    /// The code, such as `042318`. Left out of JSON, views and debug output.
     #[serde(skip)]
-    pub password: String,
+    pub password: OneTimePasswordCode,
     /// Where the code was requested from, as JSON text: by default the IP address and user agent,
     /// as PHP stores them.
     pub origin_properties: Option<String>,
@@ -87,6 +93,101 @@ impl OneTimePassword {
             .filter(Self::expires_at.le(laravel::now().timestamp()))
             .delete()
             .await
+    }
+}
+
+/// A one-time password's code, stored as text. Its debug output is
+/// `OneTimePasswordCode([redacted])`, so logging a [`OneTimePassword`] or its notification doesn't
+/// leak a live code; [`as_str`](Self::as_str) and `Deref` give the code itself.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct OneTimePasswordCode(String);
+
+impl OneTimePasswordCode {
+    /// The code.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The code, owned.
+    #[must_use]
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl fmt::Debug for OneTimePasswordCode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("OneTimePasswordCode([redacted])")
+    }
+}
+
+impl Deref for OneTimePasswordCode {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for OneTimePasswordCode {
+    fn from(code: String) -> Self {
+        Self(code)
+    }
+}
+
+impl From<&str> for OneTimePasswordCode {
+    fn from(code: &str) -> Self {
+        Self(code.to_owned())
+    }
+}
+
+impl PartialEq<str> for OneTimePasswordCode {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<&str> for OneTimePasswordCode {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<String> for OneTimePasswordCode {
+    fn eq(&self, other: &String) -> bool {
+        &self.0 == other
+    }
+}
+
+impl db::Nullable for OneTimePasswordCode {
+    fn null() -> db::Value<'static> {
+        db::Value::Text(None)
+    }
+}
+
+impl From<OneTimePasswordCode> for db::Value<'_> {
+    fn from(code: OneTimePasswordCode) -> Self {
+        Self::Text(Some(Cow::Owned(code.0)))
+    }
+}
+
+impl<'a> From<&'a OneTimePasswordCode> for db::Value<'a> {
+    fn from(code: &'a OneTimePasswordCode) -> Self {
+        Self::Text(Some(Cow::Borrowed(&code.0)))
+    }
+}
+
+impl<'a> From<&&'a OneTimePasswordCode> for db::Value<'a> {
+    fn from(code: &&'a OneTimePasswordCode) -> Self {
+        (*code).into()
+    }
+}
+
+impl db::Decode for OneTimePasswordCode {
+    fn decode(row: &db::AnyRow, index: usize) -> laravel::Result<Self> {
+        <String as db::Decode>::decode(row, index).map(Self)
     }
 }
 
