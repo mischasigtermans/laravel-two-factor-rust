@@ -35,7 +35,14 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked --all-targets
-      - run: cargo test --locked --all-targets --all-features
+      # On Windows, laravel-rust 0.2.0 can't boot refresh_database() on SQLite: it joins the
+      # database onto the drive-letter base path and SQLx then panics building a URL from it
+      # (laravel/rust-framework#433, closed unmerged). The one-time password tests only
+      # compile there until a release fixes it.
+      - if: runner.os != 'Windows'
+        run: cargo test --locked --all-targets --all-features
+      - if: runner.os == 'Windows'
+        run: cargo test --locked --all-targets --all-features --no-run
       - run: cargo test --locked --doc --all-features
       - run: cargo doc --locked --no-deps --features one-time-passwords,laravel/database-sqlite
       - run: cargo package --locked --list
