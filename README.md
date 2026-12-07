@@ -234,11 +234,11 @@ Application::configure().with_providers(|providers| {
 });
 ```
 
-The provider adds the `one_time_passwords` table, with PHP's columns, to your migrations. Run `cargo run -- migrate`. It also adds `one-time-passwords:prune`, which deletes expired codes, as PHP's `model:prune` does. Schedule it daily.
+The provider adds the `one_time_passwords` table, with PHP's columns, to your migrations. Then run `laravel migrate` to create it. The provider also adds `one-time-passwords:prune`, which deletes expired codes as PHP's `model:prune` does. Schedule it daily.
 
 ### Creating, sending and consuming codes
 
-Each method takes the request, which the code is bound to:
+Each method takes the request, because a code works only from the IP address and user agent that requested it:
 
 ```rust,ignore
 // Create a code and mail it with OneTimePasswordNotification.
@@ -247,7 +247,7 @@ user.send_one_time_password(&request, None).await?;
 // Create one without sending it, lasting 10 minutes.
 let one_time_password = user.create_one_time_password(&request, Some(10)).await?;
 
-// Consume a code: right once, then deleted.
+// Consume a code. A right code is deleted, so it works once.
 let result = user.consume_one_time_password(&code, &request).await?;
 
 // Or consume it and log the user in.
@@ -297,7 +297,7 @@ The text goes through Laravel for Rust's [SMS](https://laravel.com/rust/docs/sms
 | `ONE_TIME_PASSWORDS_MAX_ATTEMPTS_PER_USER` | `5` | `rate_limit_attempts.max_attempts_per_user` |
 | `ONE_TIME_PASSWORDS_TIME_WINDOW_IN_SECONDS` | `60` | `rate_limit_attempts.time_window_in_seconds` |
 | `ONE_TIME_PASSWORDS_CHANNELS` | `mail` | the notification's `via` |
-| `ONE_TIME_PASSWORDS_LOCALE` | `en` | the app locale: `ar`, `de`, `en`, `fr`, `nl`, `pt_BR`, `pt_PT` or `ru` |
+| `ONE_TIME_PASSWORDS_LOCALE` | `en` | none, PHP uses the app locale. One of `ar`, `de`, `en`, `fr`, `nl`, `pt_BR`, `pt_PT` or `ru` |
 
 ### Differences from PHP
 
@@ -306,9 +306,9 @@ The text goes through Laravel for Rust's [SMS](https://laravel.com/rust/docs/sms
 - The methods take the request, which PHP reads from the container, and `attempt_login_using_one_time_password` takes the `Auth` guard.
 - Users need an `i64` key, and the login form finds them by an `email` column.
 - Messages are compiled in, picked by `ONE_TIME_PASSWORDS_LOCALE` rather than the app's locale. PHP leaves `rate_limit_exceeded` untranslated in most locales, and so does this port.
-- The login form is server-rendered forms, without Livewire's live updates or the Flux OTP input. The resend button doesn't show "Code sent" for two seconds.
-- Rate limits use Laravel for Rust's token bucket: after the five tries, one more comes back every 12 seconds, where PHP's window resets after 60. The form's send limit, ten a minute per address, works the same way.
-- A failed consume takes at least 100 ms, as PHP's `Timebox`. The code is compared in constant time, and a code two requests consume at once passes once.
+- The login form is server-rendered HTML, with no Livewire live updates and no Flux OTP input. The resend button doesn't show "Code sent" for two seconds.
+- Rate limits use Laravel for Rust's token bucket. After five tries, one more comes back every 12 seconds, where PHP resets its window after 60. The form's send limit of ten a minute per address works the same way.
+- A failed consume takes at least 100 ms, as with PHP's `Timebox`. The code is compared in constant time. When two requests consume one code at once, only one passes.
 - The CLI command is `one-time-passwords:prune`, not `model:prune`.
 
 ## License

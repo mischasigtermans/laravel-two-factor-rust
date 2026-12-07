@@ -3,7 +3,12 @@
 ## [0.4.0] - 2026-12-07
 
 **Added**
-- The `one-time-passwords` feature: a community port of spatie/laravel-one-time-passwords 1.1.3, with login codes sent by mail or SMS. It has PHP's `one_time_passwords` table and migration, `HasOneTimePasswords` (send, create, consume, and log in with a code), `OneTimePasswordNotification` on Laravel for Rust's mail and SMS channels, expiry, the per-user rate limit, origin binding by IP address and user agent, the create and consume actions, the password generator, both events, the config keys, PHP's messages in its eight locales, and a login form at `/one-time-password` in place of the Livewire component.
+- The `one-time-passwords` feature, a community port of spatie/laravel-one-time-passwords 1.1.3. It sends login codes by mail, and by SMS for users with a number.
+- PHP's `one_time_passwords` table and migration, and `HasOneTimePasswords` to create, send and consume codes and log in with them.
+- `OneTimePasswordNotification` on Laravel for Rust's mail and SMS channels.
+- Expiry, the per-user rate limit and origin binding by IP address and user agent.
+- The create and consume actions, the password generator, both events, the config keys and PHP's messages in its eight locales.
+- A login form at `/one-time-password` in place of the Livewire component.
 - `one-time-passwords:prune`, which deletes expired codes.
 
 **Unchanged**
