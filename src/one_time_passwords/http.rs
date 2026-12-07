@@ -216,9 +216,10 @@ pub async fn submit_one_time_password<U: HasOneTimePasswords>(
 }
 
 /// Sends a code unless the address had [`SENDS_PER_MINUTE`] this minute, as the component's
-/// `sendCode`; over the limit, nothing is sent and nothing fails.
+/// `sendCode`; over the limit, nothing is sent and nothing fails. The limit counts the address
+/// trimmed and lowercased, since a case-insensitive `email` column finds the user either way.
 async fn send_code<U: HasOneTimePasswords>(user: &U, email: &str, request: &Request) -> laravel::Result<()> {
-    let key = format!("one-time-password-component-send-code.{email}");
+    let key = format!("one-time-password-component-send-code.{}", email.trim().to_lowercase());
     if rate_limit::attempt(&key, Limit::per_minute(SENDS_PER_MINUTE))
         .await?
         .is_err()

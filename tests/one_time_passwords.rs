@@ -828,6 +828,23 @@ async fn the_form_resends_and_limits_sends(app: Application) {
 }
 
 #[laravel::test(app = create_app)]
+async fn changing_the_emails_case_doesnt_get_around_the_send_limit(app: Application) {
+    app.scope(async || user("taylor@example.com").await).await;
+    let notifications = notification::fake();
+
+    for email in ["taylor@example.com", "Taylor@example.com", "TAYLOR@EXAMPLE.COM"] {
+        for _ in 0..5 {
+            app.post("/one-time-password/email")
+                .form([("email", email)])
+                .await
+                .assert_redirect_to("/one-time-password");
+        }
+    }
+
+    assert_eq!(notifications.sent::<OneTimePasswordNotification>().len(), 10);
+}
+
+#[laravel::test(app = create_app)]
 async fn the_form_goes_back_to_the_email_form(app: Application) {
     app.scope(async || user("taylor@example.com").await).await;
     let _notifications = notification::fake();
