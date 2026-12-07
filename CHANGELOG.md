@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.0] - 2026-12-07
+
+**Added**
+- The `one-time-passwords` feature: a community port of spatie/laravel-one-time-passwords 1.1.3, with login codes sent by mail or SMS. It has PHP's `one_time_passwords` table and migration, `HasOneTimePasswords` (send, create, consume, and log in with a code), `OneTimePasswordNotification` on Laravel for Rust's mail and SMS channels, expiry, the per-user rate limit, origin binding by IP address and user agent, the create and consume actions, the password generator, both events, the config keys, PHP's messages in its eight locales, and a login form at `/one-time-password` in place of the Livewire component.
+- `one-time-passwords:prune`, which deletes expired codes.
+
+**Unchanged**
+- The TOTP API. Without the feature, the crate builds as before.
+
 ## [0.3.0] - 2026-12-04
 
 **Changed**

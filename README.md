@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/laravel-two-factor-rust.svg?style=flat-square)](https://crates.io/crates/laravel-two-factor-rust)
 [![docs.rs](https://img.shields.io/docsrs/laravel-two-factor-rust?style=flat-square)](https://docs.rs/laravel-two-factor-rust)
 
-Laravel Two Factor for Rust adds two-factor authentication with codes from an authenticator app to a [Laravel for Rust](https://laravel.com/rust) app. Codes follow RFC 6238, so they work with Google Authenticator, 1Password, Authy and any app that scans a QR code.
+Laravel Two Factor for Rust adds two-factor authentication with codes from an authenticator app to a [Laravel for Rust](https://laravel.com/rust) app. Codes follow RFC 6238, so they work with Google Authenticator, 1Password, Authy and any app that scans a QR code. With the `one-time-passwords` feature, it also sends [one-time login codes](#one-time-passwords) by mail or SMS, as a port of spatie/laravel-one-time-passwords.
 
 Try it live on [mischa.sigtermans.me](https://mischa.sigtermans.me/project/laravel-two-factor-rust#demo).
 
@@ -211,6 +211,105 @@ The application won't start with a value no authenticator app can show. Google A
 - With the `database` cache store, a code's check is final only once its transaction commits, so log in after the commit.
 - Secrets that Fortify or google2fa stored, 16 base32 characters, keep working.
 - Upgrading from 0.1.0: stop the old workers and wait `period x (2 x window + 1)` seconds, 90 at the defaults, before starting the new ones.
+
+## One-time passwords
+
+The `one-time-passwords` feature adds a port of [spatie/laravel-one-time-passwords](https://github.com/spatie/laravel-one-time-passwords) 1.1.3: users log in with a short code sent to them by mail or SMS. It's a community port, not made by Spatie. The TOTP API above doesn't change with it.
+
+```sh
+cargo add laravel-two-factor-rust --features one-time-passwords
+```
+
+### Setup
+
+Implement `HasOneTimePasswords` for your user, the port of PHP's trait, and register the provider. The user needs a `ReceivesMail` address:
+
+```rust,ignore
+use laravel_two_factor::one_time_passwords::{HasOneTimePasswords, OneTimePasswordsServiceProvider};
+
+impl HasOneTimePasswords for User {}
+
+Application::configure().with_providers(|providers| {
+    providers.add(OneTimePasswordsServiceProvider::<User>::new());
+});
+```
+
+The provider adds the `one_time_passwords` table, with PHP's columns, to your migrations. Run `cargo run -- migrate`. It also adds `one-time-passwords:prune`, which deletes expired codes, as PHP's `model:prune` does. Schedule it daily.
+
+### Creating, sending and consuming codes
+
+Each method takes the request, which the code is bound to:
+
+```rust,ignore
+// Create a code and mail it with OneTimePasswordNotification.
+user.send_one_time_password(&request, None).await?;
+
+// Create one without sending it, lasting 10 minutes.
+let one_time_password = user.create_one_time_password(&request, Some(10)).await?;
+
+// Consume a code: right once, then deleted.
+let result = user.consume_one_time_password(&code, &request).await?;
+
+// Or consume it and log the user in.
+let result = user.attempt_login_using_one_time_password(&auth, &code, &request, false).await?;
+if !result.is_ok() {
+    invalid!(one_time_password => result.validation_message());
+}
+```
+
+`ConsumeOneTimePasswordResult` has PHP's cases: `Ok`, `NoOneTimePasswordsFound`, `IncorrectOneTimePassword`, `DifferentOrigin`, `OneTimePasswordExpired` and `RateLimitExceeded`. `OneTimePasswordRule::new(&user).validate("field", &code, &request)` turns a wrong code into a validation error on the field.
+
+### SMS
+
+Mail works with no SMS code. To text codes too, return the user's number and list both channels:
+
+```rust,ignore
+impl HasOneTimePasswords for User {
+    fn one_time_password_sms_number(&self) -> Option<PhoneNumber> {
+        self.phone.as_deref().map(PhoneNumber::new)
+    }
+}
+```
+
+```ini
+ONE_TIME_PASSWORDS_CHANNELS=mail,sms
+```
+
+The text goes through Laravel for Rust's [SMS](https://laravel.com/rust/docs/sms) configuration. A user without a number only gets the mail. To send your own notification instead, override `notify_one_time_password`.
+
+### The login form
+
+`OneTimePasswordsServiceProvider::new().login_routes()` adds the port of PHP's Livewire component: a page at `/one-time-password` that asks for an email address, sends a code, and logs the user in. `?email=` skips the first step, and `?redirect_to=/path` sets where the login goes. Override the views at `resources/views/vendor/one-time-passwords/`: `email-form.html`, `one-time-password-form.html` and `mail.html`.
+
+### Events and actions
+
+`OneTimePasswordSuccessfullyConsumed` and `FailedToConsumeOneTimePassword` are dispatched as in PHP. The provider takes replacements for PHP's configurable classes: `create_action`, `consume_action`, `origin_enforcer` (`DoNotEnforceOrigin` turns the check off) and `password_generator`. The action traits have PHP's protected methods as default methods, so you override only the step you need.
+
+### Configuration
+
+| Variable | Default | PHP's key |
+| --- | --- | --- |
+| `ONE_TIME_PASSWORDS_DEFAULT_EXPIRES_IN_MINUTES` | `2` | `default_expires_in_minutes` |
+| `ONE_TIME_PASSWORDS_ONLY_ONE_ACTIVE_ONE_TIME_PASSWORD_PER_USER` | `true` | `only_one_active_one_time_password_per_user` |
+| `ONE_TIME_PASSWORDS_ENFORCE_SAME_ORIGIN` | `true` | `enforce_same_origin` |
+| `ONE_TIME_PASSWORDS_PASSWORD_LENGTH` | `6` | `password_length` |
+| `ONE_TIME_PASSWORDS_REDIRECT_SUCCESSFUL_AUTHENTICATION_TO` | `/dashboard` | `redirect_successful_authentication_to` |
+| `ONE_TIME_PASSWORDS_MAX_ATTEMPTS_PER_USER` | `5` | `rate_limit_attempts.max_attempts_per_user` |
+| `ONE_TIME_PASSWORDS_TIME_WINDOW_IN_SECONDS` | `60` | `rate_limit_attempts.time_window_in_seconds` |
+| `ONE_TIME_PASSWORDS_CHANNELS` | `mail` | the notification's `via` |
+| `ONE_TIME_PASSWORDS_LOCALE` | `en` | the app locale: `ar`, `de`, `en`, `fr`, `nl`, `pt_BR`, `pt_PT` or `ru` |
+
+### Differences from PHP
+
+- Class settings (`model`, `notification`, `origin_enforcer`, `password_generator`, `actions`) are provider methods and trait overrides, not config keys. There's no custom model class: the row type is `OneTimePassword`.
+- The notification goes to `OneTimePasswordRecipient<User>`, which carries the user's address and number, so a mail-only user implements no SMS trait. Assert on it in tests: `assert_sent_to::<OneTimePasswordNotification>(&OneTimePasswordRecipient(user))`.
+- The methods take the request, which PHP reads from the container, and `attempt_login_using_one_time_password` takes the `Auth` guard.
+- Users need an `i64` key, and the login form finds them by an `email` column.
+- Messages are compiled in, picked by `ONE_TIME_PASSWORDS_LOCALE` rather than the app's locale. PHP leaves `rate_limit_exceeded` untranslated in most locales, and so does this port.
+- The login form is server-rendered forms, without Livewire's live updates or the Flux OTP input. The resend button doesn't show "Code sent" for two seconds.
+- Rate limits use Laravel for Rust's token bucket: after the five tries, one more comes back every 12 seconds, where PHP's window resets after 60. The form's send limit, ten a minute per address, works the same way.
+- A failed consume takes at least 100 ms, as PHP's `Timebox`. The code is compared in constant time, and a code two requests consume at once passes once.
+- The CLI command is `one-time-passwords:prune`, not `model:prune`.
 
 ## License
 

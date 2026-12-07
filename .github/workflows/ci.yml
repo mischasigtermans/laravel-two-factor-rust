@@ -33,9 +33,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked --all-targets
-      - run: cargo test --locked --doc
-      - run: cargo doc --locked --no-deps
+      - run: cargo test --locked --all-targets --all-features
+      - run: cargo test --locked --doc --all-features
+      - run: cargo doc --locked --no-deps --features one-time-passwords,laravel/database-sqlite
       - run: cargo package --locked --list
 
   msrv:
@@ -48,8 +50,8 @@ jobs:
         with:
           toolchain: "1.99"
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked --all-targets
-      - run: cargo test --locked --doc
+      - run: cargo test --locked --all-targets --all-features
+      - run: cargo test --locked --doc --all-features
 
   audit:
     name: Security audit

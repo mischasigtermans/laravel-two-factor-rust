@@ -18,6 +18,8 @@
 //! ```
 
 mod hotp;
+#[cfg(feature = "one-time-passwords")]
+pub mod one_time_passwords;
 mod recovery;
 mod secret;
 
@@ -455,7 +457,7 @@ impl ServiceProvider for TwoFactorServiceProvider {
 
 /// Refuses a `discard` store, which keeps nothing, and a `failover` store, whose next store never
 /// saw the marks.
-fn check_store(config: &Config, name: &str) -> laravel::Result<()> {
+pub(crate) fn check_store(config: &Config, name: &str) -> laravel::Result<()> {
     match config.cache.stores.get(name) {
         Some(StoreConfig::Discard) => Err(laravel::Error::msg(format!(
             "two-factor needs a cache store that keeps values, and `{name}` is a discard store"

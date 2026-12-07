@@ -1,9 +1,9 @@
 [package]
 name = "laravel-two-factor-rust"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.99"
-description = "Laravel Two Factor for Rust: authenticator app codes, QR codes and recovery codes for Laravel for Rust"
+description = "Laravel Two Factor for Rust: authenticator app codes, QR codes, recovery codes and one-time login codes by mail or SMS for Laravel for Rust"
 authors = ["Mischa Sigtermans"]
 license = "MIT"
 repository = "https://github.com/mischasigtermans/laravel-two-factor-rust"
@@ -12,24 +12,49 @@ documentation = "https://docs.rs/laravel-two-factor-rust"
 readme = "README.md"
 keywords = ["2fa", "totp", "laravel", "authentication", "otp"]
 categories = ["authentication", "web-programming"]
-include = ["/src/", "/tests/", "/clippy.toml", "/README.md", "/LICENSE", "/CHANGELOG.md"]
+include = [
+    "/src/",
+    "/database/",
+    "/resources/",
+    "/tests/",
+    "/build.rs",
+    "/clippy.toml",
+    "/README.md",
+    "/LICENSE",
+    "/CHANGELOG.md",
+]
 
 [lib]
 name = "laravel_two_factor"
+
+[package.metadata.docs.rs]
+# Laravel for Rust's `database` feature needs a driver to compile on its own; an app always has one.
+features = ["one-time-passwords", "laravel/database-sqlite"]
+
+[features]
+## A port of spatie/laravel-one-time-passwords: login codes sent by mail or SMS.
+one-time-passwords = ["laravel/database", "dep:serde", "dep:serde_json", "dep:tokio"]
 
 [dependencies]
 getrandom = "0.4"
 hmac = "0.13"
 laravel = { package = "laravel-rust", version = "0.2", default-features = false }
 qrcode = { version = "0.15", default-features = false, features = ["svg"] }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
 sha1 = "0.11"
 sha2 = "0.11"
 subtle = "2.6"
 thiserror = "2"
+tokio = { version = "1", features = ["time"], optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros"] }
-laravel = { package = "laravel-rust", version = "0.2", default-features = false, features = ["database-sqlite"] }
+laravel = { package = "laravel-rust", version = "0.2", default-features = false, features = [
+    "database-sqlite",
+    "minijinja",
+] }
+serde_json = "1"
 
 [lints.rust]
 unsafe_code = "forbid"
