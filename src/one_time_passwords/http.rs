@@ -220,9 +220,12 @@ async fn find_user<U: HasOneTimePasswords>(email: &str) -> laravel::Result<Optio
         .await
 }
 
-/// A path on this site, so `redirect_to` can't send the user elsewhere.
+/// A path on this site, so `redirect_to` can't send the user elsewhere. Browsers drop tabs and
+/// newlines and read `\` as `/`, so `/\t/evil.test` means `//evil.test`: any of those refuses it.
 fn is_local_path(path: &str) -> bool {
-    path.starts_with('/') && !path.starts_with("//") && !path.starts_with("/\\")
+    path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.bytes().any(|byte| byte.is_ascii_control() || byte == b'\\')
 }
 
 fn query(request: &Request) -> Vec<(String, String)> {

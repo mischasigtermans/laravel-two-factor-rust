@@ -709,18 +709,31 @@ async fn the_form_takes_a_fixed_email_and_a_redirect(app: Application) {
 #[laravel::test(app = create_app)]
 async fn the_form_refuses_a_redirect_to_another_site(app: Application) {
     app.scope(async || user("taylor@example.com").await).await;
-    let code = app.post("/create").header("user-agent", BROWSER).await.text();
 
-    let page = app
-        .get("/one-time-password?email=taylor%40example.com&redirect_to=%2F%2Fevil.test")
-        .await;
+    for redirect_to in [
+        "%2F%2Fevil.test",
+        "https%3A%2F%2Fevil.test",
+        "%2F%09%2Fevil.test",
+        "%2F%0D%2Fevil.test",
+        "%2F%0A%2Fevil.test",
+        "%2F%5Cevil.test",
+        "%2Fa%5C..%5C%5Cevil.test",
+    ] {
+        app.travel(1.minutes());
+        let code = app.post("/create").header("user-agent", BROWSER).await.text();
+        let page = app
+            .get(format!(
+                "/one-time-password?email=taylor%40example.com&redirect_to={redirect_to}"
+            ))
+            .await;
 
-    app.post("/one-time-password")
-        .with_cookies_from(&page)
-        .header("user-agent", BROWSER)
-        .form([("one_time_password", code.as_str())])
-        .await
-        .assert_redirect_to("/dashboard");
+        app.post("/one-time-password")
+            .with_cookies_from(&page)
+            .header("user-agent", BROWSER)
+            .form([("one_time_password", code.as_str())])
+            .await
+            .assert_redirect_to("/dashboard");
+    }
 }
 
 #[laravel::test(app = create_app)]
