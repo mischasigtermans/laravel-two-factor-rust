@@ -6,6 +6,8 @@
 //! The component's state lives in the session: the email address the code went to, and where to
 //! go after the login.
 
+use std::time::Instant;
+
 use laravel::auth::{Auth, RedirectIfAuthenticated};
 use laravel::container::Registrar;
 use laravel::db::col;
@@ -16,6 +18,7 @@ use laravel::validation::{InvalidInput, ValidRequest};
 use laravel::view::View;
 use serde::Serialize;
 
+use super::actions::FAILED_ATTEMPT_DURATION;
 use super::{HasOneTimePasswords, OneTimePasswordRule};
 
 const EMAIL: &str = "one_time_passwords.email";
@@ -194,7 +197,23 @@ pub async fn display_email_form(request: Request) -> laravel::Result<Redirect> {
 /// # Errors
 ///
 /// Fails with a validation error on `one_time_password` when the code is missing or isn't right.
+/// An address no user has fails as a wrong code does. Every failure takes at least
+/// [`FAILED_ATTEMPT_DURATION`], so the time taken doesn't tell whether the address exists.
 pub async fn submit_one_time_password<U: HasOneTimePasswords>(
+    auth: Auth<U>,
+    form: ValidRequest<OneTimePasswordForm>,
+) -> laravel::Result<Redirect> {
+    let started = Instant::now();
+    let result = log_in(auth, form).await;
+
+    if result.is_err() {
+        tokio::time::sleep(FAILED_ATTEMPT_DURATION.saturating_sub(started.elapsed())).await;
+    }
+
+    result
+}
+
+async fn log_in<U: HasOneTimePasswords>(
     auth: Auth<U>,
     form: ValidRequest<OneTimePasswordForm>,
 ) -> laravel::Result<Redirect> {
@@ -205,7 +224,7 @@ pub async fn submit_one_time_password<U: HasOneTimePasswords>(
         None => None,
     };
     let Some(user) = user else {
-        let message = super::ConsumeOneTimePasswordResult::NoOneTimePasswordsFound.validation_message();
+        let message = super::ConsumeOneTimePasswordResult::IncorrectOneTimePassword.validation_message();
         return Err(InvalidInput::new().with("one_time_password", message).into());
     };
 

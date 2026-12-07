@@ -8,7 +8,7 @@
 - `OneTimePasswordNotification` on Laravel for Rust's mail and SMS channels.
 - Expiry, the per-user rate limit and origin binding by IP address and user agent.
 - The create and consume actions, the password generator, both events, the config keys and PHP's messages in its eight locales.
-- A login form at `/one-time-password` in place of the Livewire component.
+- A login form at `/one-time-password` in place of the Livewire component. `http::mount` sets its email and redirect from your own handler, and its POST routes allow 20 requests a minute per IP address.
 - `one-time-passwords:prune`, which deletes expired codes.
 
 **Unchanged**

@@ -521,6 +521,26 @@ async fn a_failed_attempt_takes_at_least_100_milliseconds(app: Application) {
 }
 
 #[laravel::test(app = create_app)]
+async fn an_unknown_email_fails_like_a_wrong_code(app: Application) {
+    let page = app.get("/mounted").header("x-email", "nobody@example.com").await;
+
+    let started = std::time::Instant::now();
+    let failed = app
+        .post("/one-time-password")
+        .from("/one-time-password")
+        .with_cookies_from(&page)
+        .form([("one_time_password", "123456")])
+        .await;
+    assert!(started.elapsed() >= std::time::Duration::from_millis(100));
+
+    failed.assert_redirect_back_with_errors(&["one_time_password"]);
+    app.get("/one-time-password")
+        .with_cookies_from(&failed)
+        .await
+        .assert_see("The given code is not correct");
+}
+
+#[laravel::test(app = create_app)]
 async fn the_code_is_mailed(app: Application) {
     let user = app.scope(async || user("taylor@example.com").await).await;
     let notifications = notification::fake();

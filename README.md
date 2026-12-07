@@ -329,7 +329,7 @@ Override the views at `resources/views/vendor/one-time-passwords/`: `email-form.
 - The login form is server-rendered HTML, with no Livewire live updates and no Flux OTP input. The resend button doesn't show "Code sent" for two seconds. Its state lives in the session, and `http::mount` takes what PHP's `mount()` takes.
 - Rate limits use Laravel for Rust's token bucket. After five tries, one more comes back every 12 seconds, where PHP resets its window after 60. The form's send limit of ten a minute per address works the same way, and counts the address lowercased, so changing its case doesn't get around it.
 - Added: the form's POST routes allow 20 requests a minute per IP address (`ONE_TIME_PASSWORDS_THROTTLE`), on top of PHP's two limits. It slows guessing and address lookups across many accounts from one client.
-- A failed consume takes at least 100 ms, as with PHP's `Timebox`. The code is compared in constant time. When two requests consume one code at once, only one passes.
+- A failed consume takes at least 100 ms, as with PHP's `Timebox`. On the login form, every failed code submission takes as long, an unknown address included, and an unknown address gets the wrong-code message. The email form still says "We could not find a user with that email address.", as PHP does, so it still tells a visitor whether an address has an account. The code is compared in constant time. When two requests consume one code at once, only one passes.
 - The CLI command is `one-time-passwords:prune`, not `model:prune`.
 
 ## License
