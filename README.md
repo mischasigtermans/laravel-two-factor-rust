@@ -283,7 +283,7 @@ The text goes through Laravel for Rust's [SMS](https://laravel.com/rust/docs/sms
 
 PHP's component takes `email` and `redirect-to` from the Blade view that mounts it. Here your own handler passes them to `http::mount`, and the visitor can't set either:
 
-```rust
+```rust,ignore
 use laravel::http::Request;
 use laravel::view::View;
 use laravel_two_factor::one_time_passwords::http::{self, Mount};

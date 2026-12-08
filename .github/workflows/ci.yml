@@ -43,6 +43,7 @@ jobs:
         run: cargo test --locked --all-targets --all-features
       - if: runner.os == 'Windows'
         run: cargo test --locked --all-targets --all-features --no-run
+      - run: cargo test --locked --doc
       - run: cargo test --locked --doc --all-features
       - run: cargo doc --locked --no-deps --features one-time-passwords,laravel/database-sqlite
       - run: cargo package --locked --list
