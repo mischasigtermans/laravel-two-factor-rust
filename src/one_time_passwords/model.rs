@@ -186,7 +186,7 @@ impl<'a> From<&&'a OneTimePasswordCode> for db::Value<'a> {
 }
 
 impl db::Decode for OneTimePasswordCode {
-    fn decode(row: &db::AnyRow, index: usize) -> laravel::Result<Self> {
+    fn decode(row: &db::Row, index: usize) -> laravel::Result<Self> {
         <String as db::Decode>::decode(row, index).map(Self)
     }
 }
