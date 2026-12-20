@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+**Changed**
+- Requires laravel-rust 0.3: `AnyTransaction` is now `Transaction` and `AnyRow` is `db::Row`.
+
 ## [0.4.0] - 2026-12-07
 
 **Added**
