@@ -3,9 +3,9 @@
 [![crates.io](https://img.shields.io/crates/v/laravel-two-factor-rust.svg?style=flat-square)](https://crates.io/crates/laravel-two-factor-rust)
 [![docs.rs](https://img.shields.io/docsrs/laravel-two-factor-rust?style=flat-square)](https://docs.rs/laravel-two-factor-rust)
 
-Laravel Two Factor for Rust adds two-factor authentication with codes from an authenticator app to a [Laravel for Rust](https://laravel.com/rust) app. Codes follow RFC 6238, so they work with Google Authenticator, 1Password, Authy and any app that scans a QR code. With the `one-time-passwords` feature, it also sends [one-time login codes](#one-time-passwords) by mail or SMS, as a port of spatie/laravel-one-time-passwords.
+> **No longer maintained.** Laravel for Rust has [two-factor authentication](https://laravel.com/rust/docs/two-factor-authentication) built in, with authenticator app codes, QR codes and recovery codes. Its docs don't cover codes by mail or SMS, which this crate has. Published versions stay on crates.io.
 
-Try it live on [mischa.sigtermans.me](https://mischa.sigtermans.me/project/laravel-two-factor-rust#demo).
+Laravel Two Factor for Rust adds two-factor authentication with codes from an authenticator app to a [Laravel for Rust](https://laravel.com/rust) app. Codes follow RFC 6238, so they work with Google Authenticator, 1Password, Authy and any app that scans a QR code. With the `one-time-passwords` feature, it also sends [one-time login codes](#one-time-passwords) by mail or SMS, as a port of spatie/laravel-one-time-passwords.
 
 ## Installation
 
